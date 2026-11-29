@@ -4,3 +4,7 @@ __pycache__/
 *.sqlite*
 .env
 /SPEC.md
+
+dist/
+*.egg-info/
+build/

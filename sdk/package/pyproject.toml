@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fragment-api-sdk"
+version = "0.1.0"
+description = "Fragment API Python SDK — Telegram Stars & Premium with local signing (your seed never leaves your server)"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "MBOX Community" }]
+keywords = ["telegram", "fragment", "stars", "premium", "ton"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: OS Independent",
+]
+
+[project.urls]
+Homepage = "https://fragment.mboxcommunity.org"
+Documentation = "https://fragment.mboxcommunity.org/docs.html"
+Repository = "https://github.com/mboxcommunity/fragment-api"
+
+[tool.setuptools]
+packages = ["fragment_api_sdk"]
+
+[tool.setuptools.package-data]
+fragment_api_sdk = ["ton_helper.mjs"]
