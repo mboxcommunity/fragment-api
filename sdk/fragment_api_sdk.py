@@ -23,6 +23,7 @@ import os
 import subprocess
 import sys
 import time
+import urllib.parse
 import urllib.request
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "engine"))
@@ -31,6 +32,12 @@ import verify as _verify  # noqa: E402  (shared checklist with the server)
 DEFAULT_BASE = "https://fragment-api.mboxcommunity.org"
 HELPER = os.path.join(os.path.dirname(__file__), "..", "engine",
                       "ton_helper.mjs")
+
+# Explicit browser-like User-Agent: Cloudflare at our zone edge
+# returns 1010/403 to urllib's default UA (found 2026-11-29 during
+# wallet-transactions verification).
+SDK_UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+          "(KHTML, like Gecko) Chrome/126.0 Safari/537.36")
 
 # Our service fee wallet, pinned in the SDK (a server can never rename
 # it): the operator's Fragment wallet.
@@ -54,11 +61,16 @@ def _helper(cmd, payload):
     return json.loads(out.stdout)
 
 
-def _tonapi_seqno(address_friendly):
-    url = f"https://tonapi.io/v2/blockchain/accounts/{address_friendly}"
-    req = urllib.request.Request(url, headers={"Accept": "application/json"})
+def _tonapi_get(path):
+    req = urllib.request.Request("https://tonapi.io/v2" + path)
+    req.add_header("Accept", "application/json")
+    req.add_header("User-Agent", SDK_UA)
     with urllib.request.urlopen(req, timeout=30) as resp:
-        data = json.loads(resp.read())
+        return json.loads(resp.read())
+
+
+def _tonapi_seqno(address_friendly):
+    data = _tonapi_get(f"/blockchain/accounts/{address_friendly}")
     return int(data.get("seqno") or 0)
 
 
@@ -93,6 +105,7 @@ class FragmentAPI:
     def _call(self, method, path, body=None, auth=False):
         req = urllib.request.Request(self.base + path, method=method)
         req.add_header("Content-Type", "application/json")
+        req.add_header("User-Agent", SDK_UA)
         if auth:
             if not self._session_token:
                 self._open_session()
@@ -165,7 +178,9 @@ class FragmentAPI:
         return out.get("wallet")
 
     def create_queue(self, items, callback_url=None):
-        """Queue several buy intents for sequential preparation.
+        """Queue several buy intents for preparation. The server
+        prepares up to 5 items of a job in parallel; signing +
+        submission stay per-order (see sign_prepared).
 
         items: [{"product": "stars"|"premium", "username": …,
                  "amount"|"months": …, "currency": …, "max_cost": …,
@@ -186,7 +201,220 @@ class FragmentAPI:
         out = self._call("GET", f"/api/v1/queue/{job_id}", auth=True)
         return out.get("queue")
 
+    # ---------- prices ----------
+    def prices(self):
+        """House-session Stars prices (cached server-side)."""
+        out = self._call("GET", "/api/v1/prices")
+        return out
+
+    def prices_feed(self):
+        """Polling snapshot: {available, snapshot_at, stale, ttl_s,
+        stars_ton}. Raises SDKError PRICES_UNAVAILABLE when the house
+        session is absent/expired — prices are never invented."""
+        out = self._call("GET", "/api/v1/prices/feed")
+        return out
+
+    # ---------- marketplace: usernames / numbers / gifts ----------
+    def search_usernames(self, query="", sort=None, filter=None,
+                         offset_id=None):
+        return self._search("usernames", query, sort, filter, offset_id)
+
+    def search_numbers(self, query="", sort=None, filter=None,
+                       offset_id=None):
+        return self._search("numbers", query, sort, filter, offset_id)
+
+    def search_gifts(self, query="", sort=None, filter=None,
+                     offset_id=None, collection=None, view=None):
+        extra = {}
+        if collection:
+            extra["collection"] = collection
+        if view:
+            extra["view"] = view
+        return self._search("gifts", query, sort, filter, offset_id,
+                            extra)
+
+    def _search(self, plural, query, sort, filter_, offset_id,
+                extra=None):
+        params = {"query": query or ""}
+        if sort:
+            params["sort"] = sort
+        if filter_:
+            params["filter"] = filter_
+        if offset_id:
+            params["offset_id"] = offset_id
+        if extra:
+            params.update(extra)
+        qs = urllib.parse.urlencode(params)
+        out = self._call("GET", f"/api/v1/{plural}/search?{qs}",
+                         auth=True)
+        return {"items": out.get("items"),
+                "next_offset_id": out.get("next_offset_id")}
+
+    def username_info(self, slug):
+        return self._item_info("usernames", slug)
+
+    def number_info(self, number):
+        return self._item_info("numbers", number)
+
+    def gift_info(self, slug):
+        return self._item_info("gifts", slug)
+
+    def _item_info(self, plural, slug):
+        out = self._call("GET", f"/api/v1/{plural}/{slug}", auth=True)
+        return out.get("item")
+
+    def bid_username(self, slug, bid, **kw):
+        """Bid `bid` TON on a username auction (verified + signed)."""
+        return self._marketplace("usernames", slug, "bid", bid=bid, **kw)
+
+    def bid_number(self, number, bid, **kw):
+        return self._marketplace("numbers", number, "bid", bid=bid, **kw)
+
+    def bid_gift(self, slug, bid, **kw):
+        return self._marketplace("gifts", slug, "bid", bid=bid, **kw)
+
+    def buy_username(self, slug, **kw):
+        """Buy a listed username at its sale price (instant buy)."""
+        return self._marketplace("usernames", slug, "buy", **kw)
+
+    def buy_number(self, number, **kw):
+        return self._marketplace("numbers", number, "buy", **kw)
+
+    def buy_gift(self, slug, **kw):
+        return self._marketplace("gifts", slug, "buy", **kw)
+
+    def _marketplace(self, plural, slug, action, bid=None,
+                     idempotency_key=None, max_cost=None,
+                     callback_url=None):
+        body = {"idempotency_key": idempotency_key,
+                "max_cost": max_cost, "callback_url": callback_url}
+        if action == "bid":
+            body["bid"] = str(bid)
+        out = self._call("POST", f"/api/v1/{plural}/{slug}/{action}",
+                         body, auth=True)
+        if not out.get("success"):
+            err = out.get("error") or {}
+            raise SDKError(err.get("error_code", "ORDER_FAILED"),
+                           err.get("message", ""))
+        order, payment = out["order"], out["payment"]
+        detail = order.get("detail") or {}
+        # Trust boundary: the marketplace checklist pins the economics
+        # (principal coverage, fee ceiling, spend limit) — see
+        # verify.verify_marketplace_payment.
+        _verify.verify_marketplace_payment(
+            detail, payment,
+            own_wallet_address=self.account["address"],
+            expected_principal_nano=detail.get("principal_nano"),
+            pinned_service_wallets=PINNED_SERVICE_WALLETS,
+            max_fee_percent=self.max_fee_percent,
+            max_ton_per_order=self.max_ton_per_order)
+        return self.sign_prepared(order, payment)
+
+    # ---------- ads credit ----------
+    def buy_ads_credit(self, account, amount, idempotency_key=None,
+                       max_cost=None, callback_url=None):
+        """Recharge a Telegram Ads account with `amount` TON of credit
+        via Fragment (TON only). `account` is the Ads account
+        identifier exactly as Fragment's ads UI shows it."""
+        out = self._call("POST", "/api/v1/ads/recharge", {
+            "account": account, "amount": str(amount),
+            "idempotency_key": idempotency_key, "max_cost": max_cost,
+            "callback_url": callback_url}, auth=True)
+        if not out.get("success"):
+            err = out.get("error") or {}
+            raise SDKError(err.get("error_code", "ORDER_FAILED"),
+                           err.get("message", ""))
+        order, payment = out["order"], out["payment"]
+        detail = order.get("detail") or {}
+        _verify.verify_marketplace_payment(
+            detail, payment,
+            own_wallet_address=self.account["address"],
+            expected_principal_nano=detail.get("principal_nano"),
+            pinned_service_wallets=PINNED_SERVICE_WALLETS,
+            max_fee_percent=self.max_fee_percent,
+            max_ton_per_order=self.max_ton_per_order)
+        return self.sign_prepared(order, payment)
+
+    # ---------- owned assets + NFT transfers ----------
+    def owned_usernames(self):
+        out = self._call("GET", "/api/v1/usernames/owned", auth=True)
+        return out.get("owned")
+
+    def owned_numbers(self):
+        out = self._call("GET", "/api/v1/numbers/owned", auth=True)
+        return out.get("owned")
+
+    def transfer_username(self, slug, to_address):
+        return self._transfer("usernames", slug, to_address)
+
+    def transfer_number(self, number, to_address):
+        return self._transfer("numbers", number, to_address)
+
+    def transfer_gift(self, slug, to_address, nft_address=None):
+        return self._transfer("gifts", slug, to_address,
+                              nft_address=nft_address)
+
+    def _transfer(self, plural, slug, to_address, nft_address=None):
+        body = {"to_address": to_address}
+        if nft_address:
+            body["nft_address"] = nft_address
+        out = self._call("POST", f"/api/v1/{plural}/{slug}/transfer",
+                         body, auth=True)
+        if not out.get("success"):
+            err = out.get("error") or {}
+            raise SDKError(err.get("error_code", "ORDER_FAILED"),
+                           err.get("message", ""))
+        order, payment = out["order"], out["payment"]
+        detail = order.get("detail") or {}
+        # Independent on-chain read (tonapi, SDK-side): the item must
+        # be in OUR wallet, in the pinned collection for its kind.
+        owner, collection = self._tonapi_nft_owner(
+            detail.get("nft_address"), detail.get("kind"))
+        _verify.verify_transfer(
+            detail, payment,
+            own_wallet_address=self.account["address"],
+            nft_owner_address=owner, nft_collection_address=collection,
+            max_ton_per_order=self.max_ton_per_order)
+        return self.sign_prepared(order, payment)
+
+    def _tonapi_nft_owner(self, nft_address_raw, kind):
+        """Find the item in our own wallet's NFT list via tonapi.
+        Returns (owner_raw, collection_raw); owner is our own address
+        by construction. Raises if the item is not in the wallet."""
+        own = self.account["address"]
+        path = f"/accounts/{own}/nfts?limit=100"
+        pinned = _verify.PINNED_COLLECTIONS.get(kind or "")
+        if pinned:
+            path += f"&collection={pinned}"
+        data = _tonapi_get(path)
+        for it in data.get("nft_items") or []:
+            if (it.get("address") or "").lower() \
+                    == (nft_address_raw or "").lower():
+                return own, (it.get("collection") or {}).get("address")
+        raise SDKError("NFT_NOT_FOUND_ONCHAIN",
+                       f"{nft_address_raw} not in the wallet's NFTs")
+
     # ---------- flow ----------
+    def sign_prepared(self, order, payment):
+        """Sign an ALREADY VERIFIED prepared payment and submit it.
+        Callers must run the matching verify checklist first (the buy
+        methods above do). Kept public so queue-prepared orders can be
+        signed + submitted one by one."""
+        seqno = _tonapi_seqno(self._account_full["address_friendly"])
+        valid_until = min(int(payment["valid_until"]),
+                          int(time.time()) + _verify.MAX_SIGNED_TTL_S)
+        signed = _helper("sign", {
+            "seed": self.seed, "wallet_type": self.wallet_type,
+            "seqno": seqno, "valid_until": valid_until,
+            "messages": payment["messages"]})
+        out = self._call("POST", f"/api/v1/orders/{order['id']}/submit",
+                         {"boc": signed["boc"]}, auth=True)
+        if not out.get("success"):
+            err = out.get("error") or {}
+            raise SDKError(err.get("error_code", "SUBMIT_FAILED"),
+                           err.get("message", ""))
+        return out["order"]
+
     def _buy(self, product, username, currency, amount, months,
              idempotency_key, max_cost=None, callback_url=None):
         path = "/api/v1/premium/buy" if product == "premium" \
@@ -212,18 +440,4 @@ class FragmentAPI:
             max_fee_percent=self.max_fee_percent,
             max_ton_per_order=self.max_ton_per_order,
             max_usdt_per_order=self.max_usdt_per_order)
-
-        seqno = _tonapi_seqno(self._account_full["address_friendly"])
-        valid_until = min(int(payment["valid_until"]),
-                          int(time.time()) + _verify.MAX_SIGNED_TTL_S)
-        signed = _helper("sign", {
-            "seed": self.seed, "wallet_type": self.wallet_type,
-            "seqno": seqno, "valid_until": valid_until,
-            "messages": payment["messages"]})
-        out = self._call("POST", f"/api/v1/orders/{order['id']}/submit",
-                         {"boc": signed["boc"]}, auth=True)
-        if not out.get("success"):
-            err = out.get("error") or {}
-            raise SDKError(err.get("error_code", "SUBMIT_FAILED"),
-                           err.get("message", ""))
-        return out["order"]
+        return self.sign_prepared(order, payment)

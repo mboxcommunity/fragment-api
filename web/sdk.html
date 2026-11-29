@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Python SDK &amp; REST — Fragment API</title>
-<meta name="description" content="Fragment API Python SDK with local signing, and direct REST examples for integrating Telegram Stars and Premium purchases.">
+<title>SDKs &amp; REST — Fragment API</title>
+<meta name="description" content="Fragment API Python and JavaScript/TypeScript SDKs with local signing, and direct REST examples for integrating Telegram Stars, Premium, marketplace and Ads purchases.">
 <style>
   :root{--bg:#0d1117;--panel:#131922;--panel2:#0a0e13;--line:#232c36;--text:#e8edf2;--muted:#93a1ae;--accent:#2ec4b6;--accent-dim:rgba(46,196,182,.12)}
   *{box-sizing:border-box}
@@ -59,25 +59,32 @@
 </div></div>
 
 <div class="wrap">
-  <h1>Python SDK &amp; REST</h1>
-  <p style="max-width:680px">Two ways in: the Python SDK — which verifies and signs locally — or direct REST from any backend. Either way, the seed stays on your server.</p>
+  <h1>SDKs &amp; REST</h1>
+  <p style="max-width:680px">Three ways in: the Python SDK or the JavaScript/TypeScript SDK — both verify and sign locally — or direct REST from any backend. Either way, the seed stays on your server.</p>
 
   <h2>Install and choose an integration</h2>
   <div class="grid2">
     <div class="card">
       <h3>Python SDK</h3>
-      <p>Current version: <b>0.1.0</b> · Uses <code>https://fragment-api.mboxcommunity.org</code> by default.</p>
+      <p>Current version: <b>0.2.2</b> · Uses <code>https://fragment-api.mboxcommunity.org</code> by default.</p>
       <p>The SDK is part of the public repository — read it before you run it; it is the component that signs.</p>
       <pre>pip install fragment-api-sdk
 # Requires: Python 3.10+, Node 18+ (TON signing helper)</pre>
       <p><a href="https://pypi.org/project/fragment-api-sdk/">View on PyPI →</a></p>
     </div>
     <div class="card">
-      <h3>Direct REST</h3>
-      <p>No published TypeScript SDK. Use the standard <code>fetch</code> API against the REST service from Node.js or any server-side language.</p>
-      <pre>https://fragment-api.mboxcommunity.org</pre>
-      <p>If you sign without our SDK, your signer must implement the same <a href="docs.html">verification checklist</a> — pinned addresses, fee cap, spend limits, short expiry.</p>
+      <h3>JavaScript / TypeScript SDK</h3>
+      <p>Package <code>fragment-api-sdk</code> (in the repository under <code>sdk/js/</code>; not yet on npm). Same REST surface and the same verification checklist, ported to TypeScript; signing runs through <code>@ton/ton</code> in-process.</p>
+      <pre>npm install ./sdk/js   # from a repo checkout
+# Requires: Node 18+</pre>
+      <p><a href="https://github.com/mboxcommunity/fragment-api/tree/main/sdk/js">Browse sdk/js →</a></p>
     </div>
+  </div>
+  <div class="card" style="margin-top:16px">
+    <h3>Direct REST</h3>
+    <p>Use the standard <code>fetch</code> API against the REST service from any server-side language:</p>
+    <pre>https://fragment-api.mboxcommunity.org</pre>
+    <p>If you sign without our SDKs, your signer must implement the same <a href="docs.html">verification checklist</a> — pinned addresses, fee cap, spend limits, short expiry.</p>
   </div>
 
   <h2>Code examples</h2>
@@ -93,6 +100,27 @@ print(order["status"])                      # success</pre>
   <p>No API key is needed — your Fragment cookies are the credential. (An admin-issued <code>api_key</code> may still be passed optionally.)</p>
   <h3>Buy Premium</h3>
   <pre>order = api.buy_premium("@durov", 12)       # 3 | 6 | 12 months</pre>
+  <h3>Marketplace, gifts, ads (Python)</h3>
+  <pre>print(api.username_info("shopname"))        # auction / sale state
+order = api.bid_username("shopname", "120") # bid 120 TON
+order = api.buy_number("88801234567")       # fixed-price buy
+order = api.buy_gift("plushpepe-1821")
+order = api.buy_ads_credit("@mychannel", "25")
+print(api.owned_usernames())                # on-chain, via tonapi
+order = api.transfer_username("myname", "UQ…recipient…")</pre>
+  <h3>JavaScript / TypeScript</h3>
+  <pre>import { FragmentAPI } from "fragment-api-sdk";
+
+const api = await FragmentAPI.create({
+  cookies: { stel_ssid: "…", stel_dt: "…", stel_token: "…" },
+  seed: "&lt;24 words — never leaves this machine&gt;",
+  maxTonPerOrder: 5_000_000_000n,           // mandatory spend limit
+});
+
+const order = await api.buyStars("@durov", 100);
+await api.bidUsername("shopname", "120");
+await api.buyAdsCredit("@mychannel", "25");
+await api.transferUsername("myname", "UQ…recipient…");</pre>
   <h3>Read status, prices, and rates</h3>
   <pre># Python
 print(api.get_order(order["id"]))
@@ -110,8 +138,18 @@ curl https://fragment-api.mboxcommunity.org/api/v1/prices</pre>
     <li><code>wallet_balance()</code></li>
     <li><code>wallet_transactions(limit)</code></li>
     <li><code>create_queue(items, callback_url)</code> / <code>get_queue(job_id)</code></li>
+    <li><code>prices()</code> / <code>prices_feed()</code></li>
+    <li><code>search_usernames / search_numbers / search_gifts(query, sort, filter, offset_id)</code></li>
+    <li><code>username_info(slug)</code> / <code>number_info(number)</code> / <code>gift_info(slug)</code></li>
+    <li><code>bid_username / bid_number / bid_gift(slug, bid)</code></li>
+    <li><code>buy_username / buy_number / buy_gift(slug)</code></li>
+    <li><code>buy_ads_credit(account, amount)</code></li>
+    <li><code>owned_usernames()</code> / <code>owned_numbers()</code></li>
+    <li><code>transfer_username / transfer_number / transfer_gift(slug, to_address)</code></li>
+    <li><code>sign_prepared(order, payment)</code> — sign + submit an already-verified prepared payment (e.g. from a queue job)</li>
+    <li>JavaScript SDK: the same surface in camelCase (<code>buyStars</code>, <code>bidUsername</code>, <code>buyAdsCredit</code>, <code>transferUsername</code>, <code>pricesFeed</code>, …)</li>
     <li>REST <code>GET /health</code></li>
-    <li>REST <code>GET /api/v1/prices</code></li>
+    <li>REST <code>GET /api/v1/prices</code> / <code>GET /api/v1/prices/feed</code></li>
     <li>REST <code>GET /api/v1/commission/rates</code></li>
     <li>REST <code>POST /api/v1/premium/check-eligibility</code></li>
     <li>REST <code>GET /api/v1/orders</code></li>

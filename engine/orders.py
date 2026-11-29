@@ -83,11 +83,16 @@ class OrderStore:
             if "callback_url" not in cols:
                 self.db.execute(
                     "ALTER TABLE orders ADD COLUMN callback_url TEXT")
+            # Migration: product-specific detail (marketplace slug /
+            # ads account / NFT transfer target / confirm routing).
+            if "detail_json" not in cols:
+                self.db.execute(
+                    "ALTER TABLE orders ADD COLUMN detail_json TEXT")
             self.db.commit()
 
     def create(self, customer_id, product, username, currency,
                payment_method, amount=None, months=None,
-               idempotency_key=None, callback_url=None):
+               idempotency_key=None, callback_url=None, detail=None):
         with self._lock:
             if idempotency_key:
                 row = self.db.execute(
@@ -100,11 +105,14 @@ class OrderStore:
             self.db.execute(
                 "INSERT INTO orders (id, idempotency_key, customer_id,"
                 " product, amount, months, username, currency,"
-                " payment_method, status, callback_url, created_at,"
-                " updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                " payment_method, status, callback_url, detail_json,"
+                " created_at, updated_at)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (oid, idempotency_key, customer_id, product, amount, months,
                  username, currency, payment_method, "created",
-                 callback_url, now, now))
+                 callback_url,
+                 json.dumps(detail) if detail is not None else None,
+                 now, now))
             self.db.commit()
             return self._get_locked(oid), True
 

@@ -1,0 +1,29 @@
+{
+  "dependencies": {
+    "@ton/core": "^0.62.0",
+    "@ton/crypto": "^3.3.0",
+    "@ton/ton": "^15.1.0"
+  },
+  "description": "JavaScript/TypeScript SDK for the Fragment API (local signing: your seed never leaves your machine). Mirrors the Python SDK's REST surface \u2014 Stars/Premium, marketplace (usernames, +888 numbers, gifts), Telegram Ads credit, wallet, queue.",
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.6.0"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "license": "MIT",
+  "main": "dist/index.js",
+  "name": "fragment-api-sdk",
+  "scripts": {
+    "build": "tsc",
+    "prepare": "tsc"
+  },
+  "type": "commonjs",
+  "types": "dist/index.d.ts",
+  "version": "0.1.0"
+}

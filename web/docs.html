@@ -61,7 +61,8 @@
   <table>
     <tr><th>Endpoint</th><th>Purpose</th></tr>
     <tr><td><span class="method">GET</span> <code>/health</code></td><td>Availability check.</td></tr>
-    <tr><td><span class="method">GET</span> <code>/api/v1/prices</code></td><td>Current Stars prices (TON).</td></tr>
+    <tr><td><span class="method">GET</span> <code>/api/v1/prices</code></td><td>Current Stars prices (TON), served from the server-side price cache.</td></tr>
+    <tr><td><span class="method">GET</span> <code>/api/v1/prices/feed</code></td><td>Polling-friendly price snapshot: <code>{available, snapshot_at, stale, ttl_s, stars_ton}</code>.</td></tr>
     <tr><td><span class="method">GET</span> <code>/api/v1/commission/rates</code></td><td>Current fee rates.</td></tr>
     <tr><td><span class="method">POST</span> <code>/api/v1/session</code></td><td>Open a session (see above).</td></tr>
     <tr><td><span class="method">POST</span> <code>/api/v1/stars/buy</code></td><td>Create a Stars order → prepared payment.</td></tr>
@@ -72,8 +73,19 @@
     <tr><td><span class="method">GET</span> <code>/api/v1/orders</code></td><td>Your recent orders.</td></tr>
     <tr><td><span class="method">GET</span> <code>/api/v1/wallet/balance</code></td><td>Your session wallet's on-chain TON + USDT balance.</td></tr>
     <tr><td><span class="method">GET</span> <code>/api/v1/wallet/transactions</code></td><td>Your session wallet's on-chain transfer history (TON + jettons), read via tonapi. Optional <code>?limit=</code> (default 20, max 100).</td></tr>
-    <tr><td><span class="method">POST</span> <code>/api/v1/queue</code></td><td>Queue up to 20 buy intents for sequential preparation.</td></tr>
+    <tr><td><span class="method">POST</span> <code>/api/v1/queue</code></td><td>Queue up to 20 buy intents for preparation (up to 5 prepared in parallel per job).</td></tr>
     <tr><td><span class="method">GET</span> <code>/api/v1/queue/{id}</code></td><td>Queue job status + per-item results.</td></tr>
+    <tr><td><span class="method">GET</span> <code>/api/v1/usernames/search</code></td><td>Search username auctions/listings (<code>?query=&amp;sort=&amp;filter=&amp;offset_id=</code>).</td></tr>
+    <tr><td><span class="method">GET</span> <code>/api/v1/usernames/{slug}</code></td><td>Username detail: status, current/minimum bid, sale price, auction end.</td></tr>
+    <tr><td><span class="method">POST</span> <code>/api/v1/usernames/{slug}/bid</code></td><td>Place a bid → prepared payment (same verify/sign/submit flow).</td></tr>
+    <tr><td><span class="method">POST</span> <code>/api/v1/usernames/{slug}/buy</code></td><td>Buy a listed username at its sale price.</td></tr>
+    <tr><td><span class="method">GET</span> <code>/api/v1/usernames/owned</code></td><td>Your session wallet's username NFTs (on-chain via tonapi).</td></tr>
+    <tr><td><span class="method">POST</span> <code>/api/v1/usernames/{slug}/transfer</code></td><td>Prepare an NFT transfer of an owned username to another wallet.</td></tr>
+    <tr><td><span class="method">GET/POST</span> <code>/api/v1/numbers/…</code></td><td>The same six routes for anonymous +888 numbers (slugs are digit strings, e.g. <code>88801234567</code>).</td></tr>
+    <tr><td><span class="method">GET</span> <code>/api/v1/gifts/search</code></td><td>Search collectible gifts (<code>?query=&amp;sort=&amp;filter=&amp;offset_id=&amp;collection=&amp;view=</code>).</td></tr>
+    <tr><td><span class="method">GET</span> <code>/api/v1/gifts/{slug}</code></td><td>Gift detail (e.g. <code>plushpepe-1821</code>): status, bids, sale price.</td></tr>
+    <tr><td><span class="method">POST</span> <code>/api/v1/gifts/{slug}/bid</code> · <code>/buy</code> · <code>/transfer</code></td><td>Bid on / buy / transfer a collectible gift.</td></tr>
+    <tr><td><span class="method">POST</span> <code>/api/v1/ads/recharge</code></td><td>Buy Telegram Ads credit (TON) for an Ads account → prepared payment.</td></tr>
   </table>
 
   <h3>Create an order</h3>
@@ -111,8 +123,62 @@
         "fragment": true, "kind": "fragment_payment"}],
      "source": "tonapi (on-chain wallet history)"}}</pre>
 
+  <h3>Marketplace — usernames, +888 numbers, gifts</h3>
+  <p>Fragment's collectibles are NFTs traded by auction and fixed-price listing. Search and detail are parsed from Fragment's own marketplace (Fragment exposes no JSON catalogue):</p>
+  <pre>GET /api/v1/usernames/search?query=shop&amp;filter=sale   Authorization: Bearer &lt;session_token&gt;
+→ {"success": true, "items": [{"slug": "shopname", "name": "@shopname",
+     "status": "Resale", "price_ton": "106", "date": "…"}],
+   "next_offset_id": null, "source": "fragment.com searchAuctions (HTML, parsed)"}
+
+GET /api/v1/usernames/shopname
+→ {"success": true, "item": {"kind": "username", "slug": "shopname",
+     "status": "On auction", "highest_bid_ton": "90",
+     "minimum_bid_ton": "99", "bid_step_ton": "9",
+     "sell_price_ton": null, "auction_ends_at": "2026-12-01T00:00:00+00:00",
+     "recent_bids": […], "url": "https://fragment.com/username/shopname"}}</pre>
+  <p><code>filter</code> is one of <code>auction | sale | sold</code>; <code>sort</code> one of <code>price | price_desc | price_asc | listed | ending</code>. Page through results with <code>offset_id</code> (from <code>next_offset_id</code>). The same routes exist under <code>/api/v1/numbers/</code> (slug = digits only, e.g. <code>88801234567</code>) and <code>/api/v1/gifts/</code> (slugs like <code>plushpepe-1821</code>; gift search also accepts <code>collection</code> and <code>view</code>).</p>
+  <h3>Bid &amp; buy</h3>
+  <pre>POST /api/v1/usernames/shopname/bid     Authorization: Bearer &lt;session_token&gt;
+{"bid": "120", "max_cost": "125", "idempotency_key": "your-unique-key"}
+
+→ {"success": true, "order": {"id": "ord_…", "product": "bid", "status": "prepared",
+     "detail": {"kind": "username", "slug": "shopname", "bid_ton": "120",
+                "principal_nano": 120000000000}, …},
+   "payment": {…same prepared-payment shape as Stars…}}</pre>
+  <p><code>bid</code> is a decimal TON amount. <code>POST …/buy</code> takes no amount — it bids exactly the item's listed sale price, which Fragment treats as an instant purchase; an item with no listed sale price returns <code>NOT_FOR_SALE</code>. Bids and buys then follow the same verify → sign → submit flow as Stars orders (submit via <code>POST /api/v1/orders/{id}/submit</code>). A marketplace order whose confirmation is uncertain after broadcast is marked <code>ambiguous</code> — reconcile, never re-pay.</p>
+  <h3>Owned assets &amp; transfers</h3>
+  <pre>GET /api/v1/usernames/owned             Authorization: Bearer &lt;session_token&gt;
+→ {"success": true, "owned": {"kind": "username",
+     "collection": "EQCA14o1-…", "count": 1,
+     "items": [{"name": "@myname", "slug": "myname",
+                "nft_address": "EQ…", "dns": "myname.t.me", …}],
+     "source": "on-chain via tonapi (Telegram collection)"}}
+
+POST /api/v1/usernames/myname/transfer
+{"to_address": "UQ…recipient wallet…"}
+
+→ {"success": true, "order": {"id": "ord_…", "product": "transfer", …},
+   "payment": {"messages": [{"address": "&lt;NFT item&gt;", "amount": "50000000",
+                             "payload": "&lt;TEP-62 transfer body&gt;",
+                             "role": "transfer"}], …}}</pre>
+  <p>Owned assets are read on-chain (tonapi) from the pinned Telegram collections — Fragment's account pages show the same data, but the chain is the address-bound source. A transfer is prepared as the standard TON NFT transfer (TEP-62): Fragment exposes no API method for wallet-to-wallet transfers, so the message is built by this service and verified + signed locally by the owner's SDK (destination, recipient and payload are all checked — see the checklist). The attached 0.05 TON covers the item contract's gas and a 0.01 TON forward to the new owner. No service fee is charged on transfers. Gift transfers accept an optional <code>nft_address</code> to disambiguate.</p>
+  <h3>Telegram Ads credit</h3>
+  <pre>POST /api/v1/ads/recharge               Authorization: Bearer &lt;session_token&gt;
+{"account": "&lt;your Ads account, as shown in Fragment's Ads UI&gt;",
+ "amount": "25"}
+
+→ {"success": true, "order": {"id": "ord_…", "product": "ads", …}, "payment": {…}}</pre>
+  <p>TON only — Fragment exposes no other rail for Ads. The <code>account</code> value is the Telegram Ads account identifier exactly as Fragment shows it; Fragment resolves it server-side. Same verify/sign/submit flow and the same optional <code>max_cost</code> / <code>callback_url</code> / <code>idempotency_key</code> fields.</p>
+  <h3>Prices feed</h3>
+  <p><code>GET /api/v1/prices</code> and <code>GET /api/v1/prices/feed</code> are served from a server-side cache over the house session (refreshed every 120 s). The feed is the polling-friendly form:</p>
+  <pre>GET /api/v1/prices/feed
+→ {"success": true, "available": true,
+   "snapshot_at": "2026-11-29T06:00:00Z", "stale": false, "ttl_s": 120,
+   "stars_ton": {"50": {"ton": "…"}, "100": {"ton": "…"}, …}}</pre>
+  <p>If a refresh fails, the last good snapshot is served with <code>"stale": true</code> for up to an hour. When no house session is configured the feed answers <code>503 PRICES_UNAVAILABLE</code> — prices are never invented.</p>
+
   <h3>Queue</h3>
-  <p>Prepare several orders in one call. Items are prepared <b>sequentially, in order</b>, by a background worker; signing and submission still happen per order in your SDK.</p>
+  <p>Prepare several orders in one call. A background worker prepares each job's items with <b>up to 5 preparations in parallel</b>; signing and submission still happen per order in your SDK (a wallet's transaction sequence is never parallelized). Results are reported against their own item regardless of the order preparations finish in, and one item's failure does not stall the others.</p>
   <pre>POST /api/v1/queue            Authorization: Bearer &lt;session_token&gt;
 {"items": [{"product": "stars", "username": "@durov", "amount": 100},
            {"product": "premium", "username": "@durov", "months": 3}],
@@ -155,6 +221,8 @@ GET /api/v1/queue/que_…
     <li>The total is within your per-order spend limits (setting limits is mandatory).</li>
     <li>The signed message expires within 120 seconds, and can only be re-signed with the same seqno.</li>
   </ol>
+  <p><b>Marketplace payments</b> (bids, fixed-price buys, Ads credit) go to the item's auction contract rather than a pinned purchase address, so the checklist pins the economics instead: the payment's Fragment legs must cover at least the principal you yourself asked for (your bid / the listed price / the Ads amount), the fee leg obeys the same pinned wallet + ceiling rules, and the total obeys your spend limit.</p>
+  <p><b>NFT transfers</b> have their own checklist: exactly one message, addressed to the NFT item you own; the service's SDK-side read of the chain (via tonapi) must show the item in your wallet and — for usernames/numbers — in the pinned Telegram collection; and the payload must decode as a standard transfer naming exactly your intended recipient.</p>
 
   <h2>Python SDK</h2>
   <p>Source: <a href="https://github.com/mboxcommunity/fragment-api">github.com/mboxcommunity/fragment-api</a> (<code>sdk/</code>). Requires Python 3.10+ and Node 18+ (for the bundled TON signing helper).</p>
@@ -193,6 +261,11 @@ print(api.get_order(order["id"]))</pre>
     <tr><td><code>ORDER_NOT_PREPARED</code></td><td>The order is not waiting for a signed transaction.</td></tr>
     <tr><td><code>TRANSFER_AMBIGUOUS</code></td><td>The payment may already be on its way — check the order status; do not re-pay.</td></tr>
     <tr><td><code>FRAGMENT_ERROR</code></td><td>Fragment rejected the request (details in the message).</td></tr>
+    <tr><td><code>ITEM_NOT_FOUND</code></td><td>No such marketplace item (username / number / gift).</td></tr>
+    <tr><td><code>NOT_FOR_SALE</code></td><td>The item has no listed sale price, so a fixed-price buy is impossible (place a bid instead).</td></tr>
+    <tr><td><code>NFT_NOT_OWNED</code></td><td>The session wallet does not own the NFT named for transfer.</td></tr>
+    <tr><td><code>PRICES_UNAVAILABLE</code></td><td>No house price snapshot is available (house session absent or refresh failing) — prices are never invented.</td></tr>
+    <tr><td><code>EMPTY_PAYMENT</code></td><td>Fragment returned no payment messages for the order.</td></tr>
   </table>
 
   <footer>Fragment API by MBOX Community. Independent service — not affiliated with Telegram or Fragment. · <a href="https://t.me/FragmentAPISupportBot">Support</a></footer>

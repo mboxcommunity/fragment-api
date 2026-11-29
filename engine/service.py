@@ -24,14 +24,23 @@ import urllib.parse
 import urllib.request
 from decimal import Decimal, InvalidOperation
 
-from fragment_client import FragmentClient, FragmentError
+from fragment_client import (ADS_PAGE, FRAGMENT_BASE, FragmentClient,
+                             FragmentError, ITEM_TYPES)
 from orders import OrderStore, fee_for
+import toncell
 import verify as verify_mod
 import webhooks
 
 TONAPI_SEND = "https://tonapi.io/v2/blockchain/message"
 TONAPI_BASE = "https://tonapi.io/v2"
 USDT_MASTER = "EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs"
+
+# NFT transfer preparation (TEP-62): the message carries enough TON
+# for the item contract's gas plus a small forward amount that rides
+# to the new owner with the ownership notification. No service fee is
+# charged on transfers.
+TRANSFER_VALUE_NANO = 50_000_000     # 0.05 TON attached to the message
+TRANSFER_FORWARD_NANO = 10_000_000   # 0.01 TON forwarded to new owner
 
 # Decimal places of each currency's smallest unit (for max_cost).
 CURRENCY_DP = {"TON": 9, "USDT": 6}
@@ -147,10 +156,11 @@ def _transfer_entry(action, event, own_hex):
 
 
 class ServiceError(Exception):
-    def __init__(self, code, message=""):
+    def __init__(self, code, message="", http=None):
         super().__init__(f"{code}: {message}")
         self.code = code
         self.message = message
+        self.http = http  # optional HTTP status override for the API layer
 
 
 def _roles_from_fragment_tx(link, currency):
@@ -285,6 +295,309 @@ class FragmentService:
         order = self.store.set_prepared(order["id"], req_id, payment)
         return order, payment
 
+    # ---------- marketplace reads ----------
+    def marketplace_search(self, cookies, search_type, query="",
+                           sort=None, filter_=None, offset_id=None,
+                           extra=None):
+        client = FragmentClient(cookies)
+        out = client.search_auctions(search_type, query=query, sort=sort,
+                                     filter_=filter_,
+                                     offset_id=offset_id, extra=extra)
+        out["source"] = "fragment.com searchAuctions (HTML, parsed)"
+        return out
+
+    def marketplace_info(self, cookies, kind, slug):
+        client = FragmentClient(cookies)
+        try:
+            return client.item_info(kind, slug)
+        except FragmentError as e:
+            if e.code == "ITEM_NOT_FOUND":
+                raise ServiceError("ITEM_NOT_FOUND", e.message, http=404)
+            raise
+
+    # ---------- marketplace orders (bid / fixed-price buy) ----------
+    def create_marketplace_order(self, customer_id, cookies, account,
+                                 kind, slug, bid_ton=None, buy=False,
+                                 idempotency_key=None, max_cost=None,
+                                 callback_url=None):
+        """Prepare a bid (or fixed-price buy) for a username / number /
+        gift. TON only — Fragment's marketplace settles in TON.
+
+        For buy=True the bid is taken from the item's own listed sale
+        price (Fragment treats a bid at the sale price as an instant
+        purchase); the caller's bid_ton is ignored."""
+        if kind not in ITEM_TYPES:
+            raise ServiceError("VALIDATION_ERROR", f"unknown kind {kind}")
+        client = FragmentClient(cookies)
+        if buy:
+            info = self.marketplace_info(cookies, kind, slug)
+            price = info.get("sell_price_ton")
+            if not price:
+                raise ServiceError(
+                    "NOT_FOR_SALE",
+                    f"{slug} has no listed sale price "
+                    f"(status: {info.get('status')})")
+            bid_ton = price
+        try:
+            bid_dec = Decimal(str(bid_ton))
+        except (InvalidOperation, ValueError):
+            raise ServiceError("VALIDATION_ERROR", "bid is not a number")
+        if bid_dec <= 0 or bid_dec > 10 ** 12:
+            raise ServiceError("VALIDATION_ERROR", "bid out of range")
+        principal = int(bid_dec * 10 ** 9)
+        if Decimal(principal) != bid_dec * 10 ** 9:
+            raise ServiceError("VALIDATION_ERROR",
+                               "bid has more than 9 decimal places")
+        cap = _parse_max_cost(max_cost, "TON") if max_cost is not None \
+            else None
+        product = "buy" if buy else "bid"
+        detail = {"kind": kind, "slug": slug,
+                  "bid_ton": str(bid_dec), "principal_nano": principal,
+                  "page": client.item_url(kind, slug)}
+        order, fresh = self.store.create(
+            customer_id, product, slug, "TON", "ton",
+            amount=principal, idempotency_key=idempotency_key,
+            callback_url=callback_url, detail=detail)
+        if not fresh:
+            if order["status"] in ("prepared", "created") \
+                    and order["payment_json"]:
+                return order, json.loads(order["payment_json"])
+            return order, None
+
+        req_id, link = client.create_bid_order(kind, slug, str(bid_dec),
+                                               account)
+        return self._prepare_ton_payment(
+            order, account, detail, req_id, link, principal, cap)
+
+    # ---------- ads credit ----------
+    def create_ads_order(self, customer_id, cookies, account,
+                         ads_account, amount_ton, idempotency_key=None,
+                         max_cost=None, callback_url=None):
+        """Prepare a Telegram Ads recharge (TON only). ads_account is
+        the Ads account identifier exactly as Fragment's ads UI shows
+        it; Fragment resolves it server-side."""
+        if not ads_account or not isinstance(ads_account, str):
+            raise ServiceError("VALIDATION_ERROR", "account is required")
+        try:
+            amt_dec = Decimal(str(amount_ton))
+        except (InvalidOperation, ValueError):
+            raise ServiceError("VALIDATION_ERROR", "amount is not a number")
+        if amt_dec <= 0 or amt_dec > 10 ** 9:
+            raise ServiceError("VALIDATION_ERROR", "amount out of range")
+        principal = int(amt_dec * 10 ** 9)
+        if Decimal(principal) != amt_dec * 10 ** 9:
+            raise ServiceError("VALIDATION_ERROR",
+                               "amount has more than 9 decimal places")
+        cap = _parse_max_cost(max_cost, "TON") if max_cost is not None \
+            else None
+        detail = {"ads_account": ads_account, "amount_ton": str(amt_dec),
+                  "principal_nano": principal, "page": ADS_PAGE,
+                  "state_method": "updateAdsState"}
+        order, fresh = self.store.create(
+            customer_id, "ads", ads_account, "TON", "ton",
+            amount=principal, idempotency_key=idempotency_key,
+            callback_url=callback_url, detail=detail)
+        if not fresh:
+            if order["status"] in ("prepared", "created") \
+                    and order["payment_json"]:
+                return order, json.loads(order["payment_json"])
+            return order, None
+        client = FragmentClient(cookies)
+        req_id, link = client.create_ads_order(ads_account, str(amt_dec),
+                                               account)
+        return self._prepare_ton_payment(
+            order, account, detail, req_id, link, principal, cap)
+
+    def _prepare_ton_payment(self, order, account, detail, req_id, link,
+                             principal, cap):
+        """Shared tail for Fragment TON payments (marketplace + ads):
+        role-wrap the link's messages, append our fee leg on the
+        principal, enforce max_cost, sanity-verify with the same
+        checklist the SDK runs, and store the prepared payment."""
+        messages = _roles_from_fragment_tx(link, "TON")
+        if not messages:
+            failed = self.store.update(order["id"], status="failed",
+                                       error="EMPTY_PAYMENT")
+            self._notify(failed)
+            raise ServiceError("EMPTY_PAYMENT",
+                               "Fragment returned no payment messages")
+        fee = fee_for(principal, self.fee_percent) \
+            if self.fee_percent is not None else fee_for(principal)
+        if fee > 0:
+            messages.append({"address": self.fee_wallet,
+                             "amount": str(fee), "role": "fee"})
+        if cap is not None:
+            total = sum(int(m["amount"]) for m in messages)
+            if total > cap:
+                failed = self.store.update(
+                    order["id"], status="failed",
+                    error="PRICE_EXCEEDS_MAX_COST")
+                self._notify(failed)
+                raise ServiceError(
+                    "PRICE_EXCEEDS_MAX_COST",
+                    f"prepared total {total} exceeds max_cost cap {cap}")
+        detail = dict(detail)
+        detail["confirm"] = {
+            "method": link.get("confirm_method"),
+            "params": link.get("confirm_params"),
+        }
+        self.store.update(order["id"],
+                          detail_json=json.dumps(detail))
+        payment = {"valid_until": int(time.time()) + PAYMENT_TTL_S,
+                   "network": "-239", "from": account.get("address"),
+                   "messages": messages}
+        # Server-side sanity: our preparation must pass the same
+        # marketplace checklist the SDK will run.
+        verify_mod.verify_marketplace_payment(
+            detail, payment, own_wallet_address=account.get("address"),
+            expected_principal_nano=principal,
+            pinned_service_wallets={self.fee_wallet},
+            max_fee_percent=verify_mod.HARD_MAX_FEE_PERCENT,
+            max_ton_per_order=10 ** 15)
+        order = self.store.set_prepared(order["id"], req_id, payment)
+        return order, payment
+
+    # ---------- owned assets (on-chain via tonapi) ----------
+    def owned_assets(self, account, kind):
+        """NFTs of the pinned Telegram collection owned by the
+        session wallet, read on-chain via tonapi. Fragment's account
+        pages show the same data; the chain is the address-bound
+        source (docs/research-auctions.md section (d))."""
+        if kind not in verify_mod.PINNED_COLLECTIONS:
+            raise ServiceError("VALIDATION_ERROR",
+                               f"owned listing not available for {kind}")
+        address = (account or {}).get("address")
+        if not address:
+            raise ServiceError("INVALID_ACCOUNT", "account.address required")
+        collection = verify_mod.PINNED_COLLECTIONS[kind]
+        quoted = urllib.parse.quote(address, safe="")
+        coll_q = urllib.parse.quote(collection, safe="")
+        try:
+            data = self._tonapi_get(
+                f"/accounts/{quoted}/nfts?collection={coll_q}&limit=100")
+        except FragmentError:
+            raise
+        except Exception as e:
+            raise FragmentError("WALLET_LOOKUP_FAILED", str(e)[:200])
+        items = []
+        for it in data.get("nft_items") or []:
+            items.append(self._nft_view(it, kind))
+        return {"address": address, "kind": kind,
+                "collection": collection, "items": items,
+                "count": len(items),
+                "source": "on-chain via tonapi (Telegram collection)"}
+
+    def _nft_view(self, it, kind=None):
+        meta = it.get("metadata") or {}
+        name = meta.get("name") or ""
+        slug = None
+        if kind == "username":
+            slug = name.lstrip("@").lower() or None
+        elif kind == "number":
+            digits = "".join(c for c in name if c.isdigit())
+            slug = digits or None
+        elif kind == "gift":
+            image = meta.get("image") or ""
+            m = image.rsplit("/gift/", 1)
+            if len(m) == 2:
+                slug = m[1].split(".")[0] or None
+        raw_addr = (it.get("address") or "")
+        return {
+            "name": name or None,
+            "slug": slug,
+            "nft_address": toncell.friendly_address(raw_addr)
+            if raw_addr else None,
+            "nft_address_raw": raw_addr or None,
+            "dns": it.get("dns"),
+            "collection_address": (it.get("collection") or {}).get(
+                "address"),
+            "image": meta.get("image"),
+        }
+
+    def _find_owned_nft(self, account, kind, slug=None, nft_address=None):
+        """Locate one owned NFT item (tonapi view) or raise
+        NFT_NOT_OWNED. Usernames/numbers scan their pinned collection;
+        gifts scan the wallet's NFTs unfiltered (per-design
+        collections) and match by slug from the metadata image."""
+        address = (account or {}).get("address")
+        if not address:
+            raise ServiceError("INVALID_ACCOUNT", "account.address required")
+        quoted = urllib.parse.quote(address, safe="")
+        if kind in verify_mod.PINNED_COLLECTIONS:
+            coll_q = urllib.parse.quote(
+                verify_mod.PINNED_COLLECTIONS[kind], safe="")
+            path = f"/accounts/{quoted}/nfts?collection={coll_q}&limit=100"
+        else:
+            path = f"/accounts/{quoted}/nfts?limit=100"
+        try:
+            data = self._tonapi_get(path)
+        except FragmentError:
+            raise
+        except Exception as e:
+            raise FragmentError("WALLET_LOOKUP_FAILED", str(e)[:200])
+        want_raw = toncell.raw_address(nft_address) if nft_address \
+            else None
+        for it in data.get("nft_items") or []:
+            view = self._nft_view(it, kind)
+            if want_raw:
+                if view["nft_address_raw"] \
+                        and toncell.raw_address(view["nft_address_raw"]) \
+                        == want_raw:
+                    return view
+            elif slug and view["slug"] == slug:
+                return view
+        raise ServiceError(
+            "NFT_NOT_OWNED",
+            f"no {kind} NFT matching "
+            f"{nft_address or slug} in the session wallet",
+            http=404)
+
+    # ---------- NFT transfer preparation ----------
+    def create_transfer_order(self, customer_id, account, kind, slug,
+                              to_address, nft_address=None,
+                              callback_url=None):
+        """Prepare a wallet-to-wallet NFT transfer (TEP-62). Fragment
+        exposes no /api method for wallet-address transfers; the item
+        contracts implement the standard TON NFT interface, so the
+        prepared message is built here and verified + signed locally
+        by the owner's SDK like every other payment."""
+        if kind not in ITEM_TYPES:
+            raise ServiceError("VALIDATION_ERROR", f"unknown kind {kind}")
+        try:
+            to_raw = toncell.raw_address(to_address)
+        except Exception:
+            raise ServiceError("VALIDATION_ERROR",
+                               "to_address is not a TON address")
+        view = self._find_owned_nft(account, kind, slug=slug,
+                                    nft_address=nft_address)
+        nft_raw = view["nft_address_raw"]
+        payload = toncell.nft_transfer_payload(
+            to_raw, account["address"],
+            forward_amount=TRANSFER_FORWARD_NANO)
+        detail = {"kind": kind, "slug": view["slug"] or slug,
+                  "name": view["name"],
+                  "nft_address": nft_raw, "to_address": to_raw,
+                  "amount_nano": TRANSFER_VALUE_NANO,
+                  "collection_address": view["collection_address"]}
+        order, fresh = self.store.create(
+            customer_id, "transfer", view["slug"] or slug or "", "TON",
+            "ton", amount=TRANSFER_VALUE_NANO,
+            callback_url=callback_url, detail=detail)
+        payment = {"valid_until": int(time.time()) + PAYMENT_TTL_S,
+                   "network": "-239", "from": account.get("address"),
+                   "messages": [{"address": nft_raw,
+                                 "amount": str(TRANSFER_VALUE_NANO),
+                                 "payload": payload,
+                                 "role": "transfer"}]}
+        # Server-side sanity with the same checklist the SDK runs.
+        verify_mod.verify_transfer(
+            detail, payment, own_wallet_address=account.get("address"),
+            nft_owner_address=account.get("address"),
+            nft_collection_address=view["collection_address"],
+            max_ton_per_order=10 ** 15)
+        order = self.store.set_prepared(order["id"], "", payment)
+        return order, payment
+
     # ---------- signed submission ----------
     def submit_boc(self, customer_id, cookies, account, order_id, boc_b64):
         order = self.store.get(order_id)
@@ -307,13 +620,47 @@ class FragmentService:
         self._broadcast(boc_b64)
         self.store.update(order_id, status="processing")
 
+        detail = {}
+        if order.get("detail_json"):
+            try:
+                detail = json.loads(order["detail_json"])
+            except ValueError:
+                detail = {}
+        product = order["product"]
+
+        if product == "transfer":
+            # The broadcast IS the transfer: the NFT item contract
+            # settles it on-chain. No Fragment confirmation exists.
+            done = self.store.mark_success(order_id)
+            self._notify(done)
+            return done
+
         client = FragmentClient(cookies)
-        link = {"confirm_method": None, "confirm_params": None}
+        confirm_info = detail.get("confirm") or {}
+        link = {"confirm_method": confirm_info.get("method"),
+                "confirm_params": confirm_info.get("params")}
         try:
-            client.confirm(order["product"], order["req_id"], account,
-                           boc_b64, link)
+            if product in ("bid", "buy"):
+                # Marketplace actions have no state method: confirmReq
+                # is the whole confirmation (reference client behaviour).
+                client.confirm_flow(detail.get("page") or FRAGMENT_BASE,
+                                    None, order["req_id"], account,
+                                    boc_b64, link)
+            elif product == "ads":
+                client.confirm_flow(ADS_PAGE, "updateAdsState",
+                                    order["req_id"], account, boc_b64,
+                                    link)
+            else:
+                client.confirm(product, order["req_id"], account,
+                               boc_b64,
+                               {"confirm_method": None,
+                                "confirm_params": None})
         except FragmentError as e:
-            if e.code == "TON_TRANSACTION_CONFIRMATION_UNCERTAIN":
+            # Marketplace payments settle on-chain via the auction
+            # contract itself; a confirmReq failure after a successful
+            # broadcast cannot be read as "not paid" — reconcile.
+            if product in ("bid", "buy") or \
+                    e.code == "TON_TRANSACTION_CONFIRMATION_UNCERTAIN":
                 amb = self.store.update(order_id, status="ambiguous",
                                         error=e.code)
                 self._notify(amb)

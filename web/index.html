@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Fragment API — Telegram Stars &amp; Premium, without your seed</title>
-<meta name="description" content="A Fragment API for Telegram Stars and Premium with local signing: your wallet seed never leaves your server. KYC mode, 0.01% fee.">
+<title>Fragment API — Telegram Stars, Premium, collectibles &amp; Ads, without your seed</title>
+<meta name="description" content="A Fragment API for Telegram Stars, Premium, username/number/gift collectibles and Ads credit with local signing: your wallet seed never leaves your server. KYC mode, 0.01% fee.">
 <style>
   :root{--bg:#0d1117;--panel:#131922;--panel2:#0a0e13;--line:#232c36;--text:#e8edf2;--muted:#93a1ae;--accent:#2ec4b6;--accent-dim:rgba(46,196,182,.12)}
   *{box-sizing:border-box}
@@ -90,12 +90,13 @@
   <div class="hero">
     <p class="eyebrow">Production REST API</p>
     <h1>Telegram Stars &amp; Premium,<br><span class="hl">signed on your server.</span></h1>
-    <p class="sub">Buy Telegram Stars and Premium through a documented API with local signing — our server prepares the payment, your SDK verifies and signs it. Your wallet seed never leaves your machine.</p>
+    <p class="sub">Buy Telegram Stars and Premium — and bid on, buy and transfer Fragment collectibles (usernames, +888 numbers, gifts) and Ads credit — through a documented API with local signing: our server prepares the payment, your SDK verifies and signs it. Your wallet seed never leaves your machine.</p>
     <div class="chips">
       <div class="chip"><b>KYC</b> mode only</div>
       <div class="chip">Fee <b>0.01%</b></div>
       <div class="chip"><b>TON</b> &amp; <b>USDT</b> on TON</div>
       <div class="chip"><b>No seed</b> — ever</div>
+      <div class="chip">Usernames · Numbers · <b>Gifts</b> · <b>Ads</b></div>
     </div>
     <div class="hero-grid">
       <div class="card">
@@ -112,7 +113,7 @@
         <h3>Production endpoint</h3>
         <p class="endpoint">fragment-api.mboxcommunity.org</p>
         <p><span class="live-dot"></span>Live — the panel on the left reads this endpoint in real time.</p>
-        <p>REST + a Python SDK with the full verification checklist built in. Source is public — audit exactly what signs your payments.</p>
+        <p>REST + Python and JavaScript/TypeScript SDKs with the full verification checklist built in. Source is public — audit exactly what signs your payments.</p>
         <p><a href="https://github.com/mboxcommunity/fragment-api">View the source →</a></p>
       </div>
     </div>
@@ -148,6 +149,19 @@
       <div class="card step"><span class="num">01</span><h3>Read public state</h3><p>Fetch health and commission rates immediately before creating an order. No API key needed anywhere — open a session with your Fragment cookies when you are ready to buy.</p></div>
       <div class="card step"><span class="num">02</span><h3>Create &amp; verify</h3><p>The API creates the order on Fragment and returns the prepared payment. Your SDK checks it against your request: pinned addresses, fee cap, spend limits, short expiry.</p></div>
       <div class="card step"><span class="num">03</span><h3>Sign locally, resolve by id</h3><p>Your SDK signs on your server and submits. Follow the order id to a final state — never retry blindly after a payment may have been signed.</p></div>
+    </div>
+  </section>
+
+  <section>
+    <div class="sec-head">
+      <p class="eyebrow">Beyond Stars</p>
+      <h2>The whole Fragment marketplace.</h2>
+      <p class="lead">Everything runs through the same prepare → verify → sign → submit pipeline, under your own Fragment account.</p>
+    </div>
+    <div class="grid3">
+      <div class="card"><h3>Auctions &amp; listings</h3><p>Search usernames, +888 numbers and collectible gifts; read live auction state (current bid, minimum bid, time left); place bids or buy at the listed price.</p></div>
+      <div class="card"><h3>Owned assets &amp; transfers</h3><p>List the username and number NFTs in your wallet (read on-chain via tonapi) and transfer them to any wallet — prepared here, verified and signed by your SDK.</p></div>
+      <div class="card"><h3>Ads credit &amp; price feed</h3><p>Top up a Telegram Ads account in TON, and poll the cached price feed (<code>/api/v1/prices/feed</code>) with snapshot timestamps and an honest stale flag.</p></div>
     </div>
   </section>
 

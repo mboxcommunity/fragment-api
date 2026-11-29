@@ -17,6 +17,21 @@ Hosts the local-signing Fragment API designed in ../SPEC.md:
                                       via tonapi (?limit=, default 20)
   POST /api/v1/queue                  {items: [buy intents]} -> job
   GET  /api/v1/queue/{id}             job status + per-item results
+  GET  /api/v1/prices/feed            cached price snapshot (polling)
+  GET  /api/v1/usernames/search       marketplace search (?query=&sort=
+                                      &filter=&offset_id=)
+  GET  /api/v1/usernames/{slug}       item detail (auction/sale state)
+  POST /api/v1/usernames/{slug}/bid   {bid, max_cost?, ...} -> order
+  POST /api/v1/usernames/{slug}/buy   fixed-price buy at listed price
+  GET  /api/v1/usernames/owned        session wallet's username NFTs
+  POST /api/v1/usernames/{slug}/transfer  {to_address} -> transfer order
+  ... same set under /api/v1/numbers/... (slugs are digit strings)
+  GET  /api/v1/gifts/search, /api/v1/gifts/{slug},
+  POST /api/v1/gifts/{slug}/bid|buy|transfer
+  POST /api/v1/ads/recharge           {account, amount} -> order
+
+Queue preparation runs up to QUEUE_PREP_CONCURRENCY items in parallel
+per job; signing/submission stay per-order in the customer's SDK.
 
 Envelope: {success: true, ...} | {success: false, error: {error_code,
 message}} — the shape public Fragment-API clients already expect.
@@ -32,6 +47,7 @@ import sys
 import threading
 import time
 import urllib.parse
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "engine"))
@@ -66,9 +82,33 @@ if os.environ.get("FRAGMENT_HOUSE_COOKIES"):
     except ValueError:
         HOUSE_COOKIES = None
 
+# Per-job parallelism for queue PREPARATION only (Fragment payment
+# preparation calls). Signing + submission stay per-order in the SDK —
+# a wallet's transaction sequence is never parallelized.
+QUEUE_PREP_CONCURRENCY = 5
+
+# House price cache (see _prices_snapshot): short TTL refresh, stale
+# snapshots served (flagged) for up to PRICE_CACHE_MAX_STALE_S when a
+# refresh fails; with no house session the feed is simply unavailable.
+PRICE_CACHE_TTL_S = 120
+PRICE_CACHE_MAX_STALE_S = 3600
+_price_cache = {"data": None, "fetched_at": 0.0}
+_price_cache_lock = threading.Lock()
+
 
 def ok(**fields):
     return {"success": True, **fields}
+
+
+def _normalize_slug(kind, slug):
+    """Canonical item slug: usernames without '@', numbers digits
+    only, gift slugs verbatim."""
+    slug = (slug or "").strip()
+    if kind == "username":
+        return slug.lstrip("@").lower()
+    if kind == "number":
+        return "".join(c for c in slug if c.isdigit())
+    return slug
 
 
 def err(code, message=""):
@@ -83,6 +123,11 @@ def public_order(order):
                                  "username", "currency", "status",
                                  "fee_amount", "cost_amount", "error")
            if k in order}
+    if order.get("detail_json"):
+        try:
+            out["detail"] = json.loads(order["detail_json"])
+        except ValueError:
+            pass
     if order.get("payment_json") and order["status"] == "prepared":
         out["payment"] = json.loads(order["payment_json"])
     return out
@@ -100,8 +145,11 @@ def public_job(job):
 
 
 def _process_job(job):
-    """Prepare every item of one queue job, in order. Preparation only:
-    signing + submission stay per-order in the customer's SDK."""
+    """Prepare a queue job's items with up to QUEUE_PREP_CONCURRENCY
+    preparations in flight at once. Preparation only: signing +
+    submission stay per-order in the customer's SDK. Results are
+    written against their own item (by index) regardless of the order
+    preparations finish in; one item's failure never stalls the rest."""
     jid = job["id"]
     with JOB_SESSIONS_LOCK:
         sess = JOB_SESSIONS.get(jid)
@@ -110,8 +158,9 @@ def _process_job(job):
         return
     ORDERS.update_job(jid, status="processing")
     items = json.loads(job["items_json"])
-    results = []
-    for item in items:
+    results = [None] * len(items)
+
+    def _prep(item):
         entry = {"product": item.get("product"),
                  "username": item.get("username")}
         try:
@@ -132,8 +181,15 @@ def _process_job(job):
             entry.update({"status": "failed",
                           "error": "FRAGMENT_UNREACHABLE",
                           "detail": str(e)[:120]})
-        results.append(entry)
-        ORDERS.update_job(jid, results_json=json.dumps(results))
+        return entry
+
+    with ThreadPoolExecutor(max_workers=QUEUE_PREP_CONCURRENCY) as pool:
+        futures = {pool.submit(_prep, item): i
+                   for i, item in enumerate(items)}
+        for fut in as_completed(futures):
+            results[futures[fut]] = fut.result()
+            ORDERS.update_job(jid, results_json=json.dumps(
+                [r for r in results if r is not None]))
     done = ORDERS.update_job(jid, status="completed",
                              results_json=json.dumps(results))
     if done and done.get("callback_url"):
@@ -148,7 +204,8 @@ def _process_job(job):
 
 
 def queue_worker():
-    """Single sequential worker: one job at a time, FIFO."""
+    """Single sequential worker: one job at a time, FIFO. (Items
+    WITHIN a job are prepared in parallel — see _process_job.)"""
     while True:
         try:
             job = ORDERS.next_queued_job()
@@ -161,6 +218,50 @@ def queue_worker():
             time.sleep(2)
 
 
+def _fetch_prices():
+    """Live house-session price scrape (the /prices data source)."""
+    client = FragmentClient(HOUSE_COOKIES)
+    out = {}
+    for qty in (50, 100, 500, 1000):
+        raw = client.stars_prices(qty)
+        html = str(raw.get("cur_price") or "")
+        text = re.sub(r"<[^>]+>", " ", html)
+        m = re.search(r"([0-9]+(?:\.[0-9]+)?)", text)
+        out[str(qty)] = {"ton": m.group(1) if m else None, "raw": html}
+    return out
+
+
+def _iso(ts):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ts))
+
+
+def _prices_snapshot():
+    """Cached house prices -> (data, fetched_at, stale) or None when
+    unavailable (no house session, or refresh failing with no usable
+    snapshot). Prices are NEVER invented: no snapshot, no data."""
+    if not HOUSE_COOKIES:
+        return None
+    now = time.time()
+    with _price_cache_lock:
+        if _price_cache["data"] is not None \
+                and now - _price_cache["fetched_at"] < PRICE_CACHE_TTL_S:
+            return _price_cache["data"], _price_cache["fetched_at"], False
+    try:
+        data = _fetch_prices()
+    except Exception:
+        data = None
+    with _price_cache_lock:
+        if data is not None:
+            _price_cache["data"] = data
+            _price_cache["fetched_at"] = time.time()
+            return data, _price_cache["fetched_at"], False
+        if _price_cache["data"] is not None and \
+                now - _price_cache["fetched_at"] \
+                <= PRICE_CACHE_MAX_STALE_S:
+            return _price_cache["data"], _price_cache["fetched_at"], True
+    return None
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -168,11 +269,13 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
-    def _send(self, code, payload):
+    def _send(self, code, payload, headers=None):
         body = json.dumps(payload).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
 
@@ -208,6 +311,8 @@ class Handler(BaseHTTPRequestHandler):
                     note="KYC only."))
             if self.path == "/api/v1/prices":
                 return self._prices()
+            if self.path == "/api/v1/prices/feed":
+                return self._prices_feed()
             if self.path == "/api/v1/wallet/balance":
                 s = self._session()
                 if not s:
@@ -228,6 +333,33 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, ok(
                     wallet=SERVICE.wallet_transactions(s["account"],
                                                        limit)))
+            path = self.path.split("?", 1)[0]
+            m = re.fullmatch(r"/api/v1/(usernames|numbers|gifts)/search",
+                             path)
+            if m:
+                s = self._session()
+                if not s:
+                    return self._send(401, err("UNAUTHORIZED"))
+                return self._market_search(s, m.group(1))
+            m = re.fullmatch(r"/api/v1/(usernames|numbers)/owned", path)
+            if m:
+                s = self._session()
+                if not s:
+                    return self._send(401, err("UNAUTHORIZED"))
+                kind = m.group(1)[:-1]  # usernames -> username
+                return self._send(200, ok(
+                    owned=SERVICE.owned_assets(s["account"], kind)))
+            m = re.fullmatch(
+                r"/api/v1/(usernames|numbers|gifts)/([A-Za-z0-9_.\-]+)",
+                path)
+            if m:
+                s = self._session()
+                if not s:
+                    return self._send(401, err("UNAUTHORIZED"))
+                kind = m.group(1)[:-1]
+                slug = _normalize_slug(kind, m.group(2))
+                return self._send(200, ok(item=SERVICE.marketplace_info(
+                    s["cookies"], kind, slug)))
             m = re.fullmatch(r"/api/v1/queue/([A-Za-z0-9_]+)", self.path)
             if m:
                 s = self._session()
@@ -253,7 +385,7 @@ class Handler(BaseHTTPRequestHandler):
                     orders=[public_order(r) for r in rows]))
             return self._send(404, err("NOT_FOUND", self.path))
         except ServiceError as e:
-            return self._send(400, err(e.code, e.message))
+            return self._send(e.http or 400, err(e.code, e.message))
         except FragmentError as e:
             return self._send(502, err(e.code, e.message))
 
@@ -272,26 +404,106 @@ class Handler(BaseHTTPRequestHandler):
                     "/api/v1/premium"))
             if self.path == "/api/v1/premium/check-eligibility":
                 return self._eligibility()
+            if self.path == "/api/v1/ads/recharge":
+                s = self._session()
+                if not s:
+                    return self._send(401, err("UNAUTHORIZED"))
+                return self._ads_recharge(s)
+            m = re.fullmatch(
+                r"/api/v1/(usernames|numbers|gifts)/([A-Za-z0-9_.\-]+)"
+                r"/(bid|buy|transfer)", self.path)
+            if m:
+                s = self._session()
+                if not s:
+                    return self._send(401, err("UNAUTHORIZED"))
+                return self._market_action(s, m.group(1)[:-1],
+                                           m.group(2), m.group(3))
             return self._send(404, err("NOT_FOUND", self.path))
         except ServiceError as e:
-            return self._send(400, err(e.code, e.message))
+            return self._send(e.http or 400, err(e.code, e.message))
         except FragmentError as e:
             return self._send(502, err(e.code, e.message))
 
     # ---------- handlers ----------
     def _prices(self):
-        if not HOUSE_COOKIES:
+        snap = _prices_snapshot()
+        if snap is None:
             return self._send(503, err(
-                "PRICES_UNAVAILABLE", "house session not configured"))
-        client = FragmentClient(HOUSE_COOKIES)
-        out = {}
-        for qty in (50, 100, 500, 1000):
-            raw = client.stars_prices(qty)
-            html = str(raw.get("cur_price") or "")
-            text = re.sub(r"<[^>]+>", " ", html)
-            m = re.search(r"([0-9]+(?:\.[0-9]+)?)", text)
-            out[str(qty)] = {"ton": m.group(1) if m else None, "raw": html}
-        return self._send(200, ok(stars_ton=out))
+                "PRICES_UNAVAILABLE",
+                "house session not configured or refresh failed"))
+        data, fetched_at, stale = snap
+        return self._send(200, ok(stars_ton=data,
+                                  fetched_at=_iso(fetched_at),
+                                  stale=stale, ttl_s=PRICE_CACHE_TTL_S))
+
+    def _prices_feed(self):
+        """Polling-friendly snapshot of the house price cache."""
+        snap = _prices_snapshot()
+        if snap is None:
+            return self._send(503, err(
+                "PRICES_UNAVAILABLE",
+                "house session not configured or refresh failed"))
+        data, fetched_at, stale = snap
+        return self._send(
+            200, ok(available=True, snapshot_at=_iso(fetched_at),
+                    stale=stale, ttl_s=PRICE_CACHE_TTL_S, stars_ton=data),
+            headers={"Cache-Control":
+                     f"public, max-age={PRICE_CACHE_TTL_S}"})
+
+    def _market_search(self, s, plural):
+        qs = urllib.parse.parse_qs(
+            urllib.parse.urlsplit(self.path).query)
+
+        def q(name):
+            v = (qs.get(name) or [None])[0]
+            return v if v not in (None, "") else None
+
+        extra = {}
+        if plural == "gifts":
+            for name in ("collection", "view"):
+                if q(name):
+                    extra[name] = q(name)
+        out = SERVICE.marketplace_search(
+            s["cookies"], plural, query=q("query") or "",
+            sort=q("sort"), filter_=q("filter"),
+            offset_id=q("offset_id"), extra=extra or None)
+        return self._send(200, ok(**out))
+
+    def _market_action(self, s, kind, slug_raw, action):
+        slug = _normalize_slug(kind, slug_raw)
+        body = self._body()
+        if action == "transfer":
+            to_address = body.get("to_address") or ""
+            if not to_address:
+                return self._send(400, err("VALIDATION_ERROR",
+                                           "to_address"))
+            order, payment = SERVICE.create_transfer_order(
+                s["customer_id"], s["account"], kind, slug, to_address,
+                nft_address=body.get("nft_address"),
+                callback_url=body.get("callback_url"))
+            return self._send(200, ok(order=public_order(order),
+                                      payment=payment))
+        order, payment = SERVICE.create_marketplace_order(
+            s["customer_id"], s["cookies"], s["account"], kind, slug,
+            bid_ton=body.get("bid"), buy=(action == "buy"),
+            idempotency_key=body.get("idempotency_key"),
+            max_cost=body.get("max_cost"),
+            callback_url=body.get("callback_url"))
+        return self._send(200, ok(order=public_order(order),
+                                  payment=payment))
+
+    def _ads_recharge(self, s):
+        body = self._body()
+        if body.get("amount") is None:
+            return self._send(400, err("VALIDATION_ERROR", "amount"))
+        order, payment = SERVICE.create_ads_order(
+            s["customer_id"], s["cookies"], s["account"],
+            body.get("account") or "", body.get("amount"),
+            idempotency_key=body.get("idempotency_key"),
+            max_cost=body.get("max_cost"),
+            callback_url=body.get("callback_url"))
+        return self._send(200, ok(order=public_order(order),
+                                  payment=payment))
 
     def _make_session(self):
         body = self._body()

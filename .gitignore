@@ -11,3 +11,4 @@ build/
 .pypi_token
 support-bot/token.txt
 web/.cf-curlrc
+node_modules/

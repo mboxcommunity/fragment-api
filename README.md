@@ -1,8 +1,15 @@
-# Fragment API — Telegram Stars & Premium, without your seed
+# Fragment API — Telegram Stars, Premium, collectibles & Ads, without your seed
 
 An independent Fragment purchasing API with **local signing**: our server
 prepares the payment, your SDK verifies it and signs it **on your machine**.
 Your wallet seed never leaves your server — no endpoint accepts a seed.
+
+Beyond Stars/Premium, the API covers the Fragment marketplace:
+**usernames** and **+888 anonymous numbers** (search, auction state,
+bids, fixed-price buys, owned-NFT listing, wallet-to-wallet transfers),
+**collectible gifts** (search, bids, buys, transfers), **Telegram Ads
+credit** (TON), and a cached **price feed** — all through the same
+prepare → verify → sign → submit pipeline.
 
 - **API:** https://fragment-api.mboxcommunity.org
 - **Web / docs:** https://fragment.mboxcommunity.org
@@ -32,11 +39,29 @@ Your wallet seed never leaves your server — no endpoint accepts a seed.
 
 | Path | What |
 |---|---|
-| `engine/` | Fragment internal-API client, order store, fee ledger, prepared-payment verification, TON helper |
+| `engine/` | Fragment internal-API client, order store, fee ledger, prepared-payment verification, TON helper, marketplace HTML parsers, TON cell toolkit |
 | `api/` | REST server (`/api/v1/*`) + API-key/session auth |
-| `sdk/` | Python SDK with local signing |
+| `sdk/` | Python SDK with local signing (0.2.2) |
+| `sdk/js/` | JavaScript/TypeScript SDK (`fragment-api-sdk`, 0.1.0) — same surface, TypeScript port of the checklist |
 | `web/` | Landing + docs site |
 | `docs/` | Protocol research notes (from public sources) |
+
+## Endpoints (summary)
+
+Purchases: `POST /api/v1/stars/buy`, `POST /api/v1/premium/buy`,
+`POST /api/v1/orders/{id}/submit`, `GET /api/v1/orders[/{id}]`,
+`POST /api/v1/queue` + `GET /api/v1/queue/{id}` (preparation: up to 5
+items in parallel per job; signing stays per-order).
+Wallet: `GET /api/v1/wallet/balance`, `GET /api/v1/wallet/transactions`
+(on-chain via tonapi).
+Marketplace (session required): `GET /api/v1/usernames/search`,
+`GET /api/v1/usernames/{slug}`, `POST …/bid`, `POST …/buy`,
+`GET /api/v1/usernames/owned`, `POST …/transfer` — mirrored under
+`/api/v1/numbers/…` and (search/info/bid/buy/transfer) `/api/v1/gifts/…`.
+Ads: `POST /api/v1/ads/recharge`. Prices: `GET /api/v1/prices`,
+`GET /api/v1/prices/feed` (cached snapshot; `503 PRICES_UNAVAILABLE`
+when no house session — prices are never invented).
+Full reference: https://fragment.mboxcommunity.org/docs.html
 
 ## Quick start (SDK)
 
@@ -48,7 +73,17 @@ api = FragmentAPI(cookies={...}, seed="<24 words — stays on your server>",
 # No API key needed — cookies are the credential (api_key optional).
 order = api.buy_stars("@durov", 100)
 print(order["status"])   # success
+
+# Marketplace / gifts / ads / transfers — same local-signing flow
+order = api.bid_username("shopname", "120")        # bid 120 TON
+order = api.buy_number("88801234567")              # fixed-price buy
+order = api.buy_ads_credit("@mychannel", "25")     # Ads credit, TON
+order = api.transfer_username("myname", "UQ…recipient…")
 ```
+
+JavaScript/TypeScript: see `sdk/js/` (`fragment-api-sdk`,
+`FragmentAPI.create({cookies, seed, maxTonPerOrder})`, camelCase
+methods mirroring the Python surface).
 
 ## Security model
 

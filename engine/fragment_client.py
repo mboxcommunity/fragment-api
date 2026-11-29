@@ -18,7 +18,19 @@ import time
 import urllib.request
 import urllib.parse
 
+import fragment_parse
+
 FRAGMENT_BASE = "https://fragment.com"
+
+# Marketplace item kinds (docs/research-auctions.md): Fragment's own
+# type codes and item-page URL prefixes.
+ITEM_TYPES = {"username": 1, "number": 3, "gift": 5}
+SEARCH_KINDS = {  # search type -> (search page path, item kind)
+    "usernames": ("/", "username"),
+    "numbers": ("/numbers", "number"),
+    "gifts": ("/gifts", "gift"),
+}
+ADS_PAGE = FRAGMENT_BASE + "/ads/pay"
 API_URL = FRAGMENT_BASE + "/api"
 HASH_RE = re.compile(r"/api\?hash=([a-fA-F0-9]+)")
 HASH_TTL_S = 120.0
@@ -123,6 +135,23 @@ class FragmentClient:
             return out
         raise FragmentError("FRAGMENT_ERROR", "Bad request after hash refresh")
 
+    # ---------- link normalization ----------
+    @staticmethod
+    def _normalize_link(link):
+        """Fragment's link methods return {transaction: {...},
+        confirm_method, confirm_params}; lift the TON Connect fields
+        to the top level (keeping confirm_*) so callers see one shape
+        regardless of which flow produced the link."""
+        if not isinstance(link, dict):
+            return link
+        inner = link.get("transaction")
+        if not isinstance(inner, dict):
+            return link
+        out = dict(inner)
+        out["confirm_method"] = link.get("confirm_method")
+        out["confirm_params"] = link.get("confirm_params")
+        return out
+
     # ---------- prices ----------
     def stars_prices(self, quantity):
         out = self.call(FRAGMENT_BASE + "/stars/buy", "updateStarsPrices",
@@ -160,7 +189,7 @@ class FragmentClient:
                          account=json.dumps(account),
                          device=json.dumps(device or DEVICE_INFO),
                          transaction="1", id=req_id, show_sender="0")
-        return req_id, link
+        return req_id, self._normalize_link(link)
 
     def create_premium_order(self, recipient, months, payment_method,
                              account, device=None):
@@ -178,7 +207,114 @@ class FragmentClient:
                          account=json.dumps(account),
                          device=json.dumps(device or DEVICE_INFO),
                          transaction="1", id=req_id, show_sender="0")
+        return req_id, self._normalize_link(link)
+
+    # ---------- marketplace: search + item info ----------
+    @staticmethod
+    def item_url(kind, slug):
+        return f"{FRAGMENT_BASE}/{kind}/{slug}"
+
+    def search_auctions(self, search_type, query="", sort=None,
+                        filter_=None, offset_id=None, extra=None):
+        """searchAuctions on the kind's search page -> parsed items."""
+        if search_type not in SEARCH_KINDS:
+            raise FragmentError("VALIDATION_ERROR",
+                                f"unknown search type {search_type}")
+        page_path, kind = SEARCH_KINDS[search_type]
+        params = {"type": search_type, "query": query or ""}
+        if sort:
+            params["sort"] = sort
+        if filter_:
+            params["filter"] = filter_
+        if offset_id:
+            params["offset_id"] = offset_id
+        if extra:
+            params.update(extra)
+        out = self.call(FRAGMENT_BASE + page_path, "searchAuctions",
+                        **params)
+        html = out.get("html")
+        if html is None:
+            html = (out.get("body") or "") + (out.get("foot") or "")
+        if kind == "gift":
+            items = fragment_parse.parse_gift_items(html)
+        else:
+            items = fragment_parse.parse_auction_rows(html, kind)
+        return {"items": items,
+                "next_offset_id": out.get("next_offset_id")
+                or fragment_parse.parse_next_offset(html)}
+
+    def item_info(self, kind, slug):
+        """Fetch + parse an item page (username/number/gift)."""
+        if kind not in ITEM_TYPES:
+            raise FragmentError("VALIDATION_ERROR",
+                                f"unknown item kind {kind}")
+        page = self.item_url(kind, slug)
+        try:
+            page_html = self._fetch_page(page)
+        except Exception as e:
+            raise FragmentError("ITEM_NOT_FOUND",
+                                f"cannot fetch {page}: {str(e)[:120]}")
+        state = fragment_parse.parse_state(page_html)
+        if not state.get("username"):
+            raise FragmentError("ITEM_NOT_FOUND", f"no such item: {slug}")
+        info = fragment_parse.parse_bid_info(page_html)
+        return {
+            "kind": kind,
+            "type": ITEM_TYPES[kind],
+            "slug": state.get("username") or slug,
+            "title": state.get("itemTitle"),
+            "status": fragment_parse.parse_item_status(page_html),
+            "highest_bid_ton": info.get("highest_bid"),
+            "minimum_bid_ton": info.get("minimum_bid"),
+            "bid_step_ton": info.get("bid_step"),
+            "sell_price_ton": info.get("sell_price")
+            or info.get("buy_now_price"),
+            "owner_wallet": info.get("owner_wallet"),
+            "purchased_at": info.get("purchased_at"),
+            "auction_ends_at": fragment_parse.parse_auction_end(
+                page_html),
+            "ton_rate": state.get("tonRate"),
+            "recent_bids": fragment_parse.parse_bid_history(page_html),
+            "url": page,
+        }
+
+    # ---------- marketplace: bid / buy ----------
+    def create_bid_order(self, kind, slug, bid_ton, account, device=None):
+        """getBidLink for an auction bid. With bid == the listed sale
+        price this is Fragment's fixed-price purchase (instant buy).
+        Returns (confirm_req_id or "", normalized link)."""
+        if kind not in ITEM_TYPES:
+            raise FragmentError("VALIDATION_ERROR",
+                                f"unknown item kind {kind}")
+        page = self.item_url(kind, slug)
+        link = self.call(page, "getBidLink",
+                         type=str(ITEM_TYPES[kind]), username=slug,
+                         bid=str(bid_ton),
+                         account=json.dumps(account),
+                         device=json.dumps(device or DEVICE_INFO),
+                         transaction="1")
+        link = self._normalize_link(link)
+        req_id = (link.get("confirm_params") or {}).get("id") or ""
         return req_id, link
+
+    # ---------- ads credit ----------
+    def create_ads_order(self, ads_account, amount_ton, account,
+                         device=None):
+        """Telegram Ads recharge chain (TON only — Fragment exposes no
+        other rail for ads). Returns (req_id, normalized link)."""
+        page = ADS_PAGE
+        self.call(page, "updateAdsState", mode="new", lv="false",
+                  dh=str(time.time_ns()))
+        init = self.call(page, "initAdsRechargeRequest",
+                         account=ads_account, amount=str(amount_ton))
+        req_id = init.get("req_id")
+        if not req_id:
+            raise FragmentError("NO_REQ_ID", json.dumps(init)[:200])
+        link = self.call(page, "getAdsRechargeLink",
+                         account=json.dumps(account),
+                         device=json.dumps(device or DEVICE_INFO),
+                         transaction="1", id=req_id, show_sender="0")
+        return req_id, self._normalize_link(link)
 
     # ---------- confirmation ----------
     def confirm(self, product, req_id, account, boc_b64, link):
@@ -187,6 +323,19 @@ class FragmentClient:
         callers must reconcile, never re-pay."""
         page = (FRAGMENT_BASE + "/stars/buy" if product == "stars"
                 else FRAGMENT_BASE + "/premium/gift")
+        state_method = ("updateStarsBuyState" if product == "stars"
+                        else "updatePremiumState")
+        return self.confirm_flow(page, state_method, req_id, account,
+                                 boc_b64, link)
+
+    def confirm_flow(self, page, state_method, req_id, account, boc_b64,
+                     link, timeout_s=60.0):
+        """confirmReq (+ optional state polling) for any flow.
+
+        state_method=None mirrors Fragment's marketplace actions: the
+        confirmReq response is the whole confirmation — the bid/order
+        then settles on-chain. With a state method, poll until the
+        page reports mode == "done"."""
         method = link.get("confirm_method") or "confirmReq"
         params = dict(link.get("confirm_params") or {})
         params.setdefault("id", req_id)
@@ -194,9 +343,9 @@ class FragmentClient:
         params.setdefault("device", json.dumps(DEVICE_INFO))
         params.setdefault("boc", boc_b64)
         self.call(page, method, **params)
-        state_method = ("updateStarsBuyState" if product == "stars"
-                        else "updatePremiumState")
-        deadline = time.time() + 60.0
+        if state_method is None:
+            return True
+        deadline = time.time() + timeout_s
         while time.time() < deadline:
             out = self.call(page, state_method, id=req_id, mode="confirm",
                             lv="false", dh=str(time.time_ns()))
@@ -204,4 +353,5 @@ class FragmentClient:
                 return True
             time.sleep(2.0)
         raise FragmentError("TON_TRANSACTION_CONFIRMATION_UNCERTAIN",
-                            f"req {req_id} not confirmed within 60s")
+                            f"req {req_id} not confirmed within "
+                            f"{int(timeout_s)}s")
