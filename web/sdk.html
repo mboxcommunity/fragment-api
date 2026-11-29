@@ -33,7 +33,9 @@
   pre{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:16px;overflow:auto;font-size:13.5px;color:#c9e7e2}
   .grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
   @media(max-width:820px){.grid2{grid-template-columns:1fr}}
-  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:22px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:22px;min-width:0}
+  .grid2>*{min-width:0}
+  pre{max-width:100%}
   .card h3{margin-top:0}
   .methods{columns:2;column-gap:28px;padding-left:18px}
   @media(max-width:820px){.methods{columns:1}}

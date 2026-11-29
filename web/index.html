@@ -37,7 +37,9 @@
   .chip b{color:var(--text)}
   .hero-grid{display:grid;grid-template-columns:1.15fr .85fr;gap:18px;align-items:stretch}
   @media(max-width:820px){.hero-grid{grid-template-columns:1fr}h1{font-size:34px}}
-  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:22px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:22px;min-width:0}
+  .hero-grid>*,.live-grid>*,.grid2>*,.grid3>*,.steps>*{min-width:0}
+  pre{max-width:100%}
   .card h3{margin:0 0 8px;font-size:15px;text-transform:uppercase;letter-spacing:.12em;color:var(--muted);font-weight:700}
   .card p{color:var(--muted);margin:6px 0}
   code,pre{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
