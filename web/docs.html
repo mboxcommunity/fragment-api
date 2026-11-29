@@ -8,7 +8,12 @@
 <style>
   :root{--bg:#0d1117;--panel:#161b22;--line:#2a3138;--text:#e8edf2;--muted:#9aa7b1;--accent:#2ec4b6}
   *{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-  .wrap{max-width:920px;margin:0 auto;padding:0 20px}
+  .wrap{max-width:1060px;margin:0 auto;padding:0 20px}
+  a{color:var(--accent);text-decoration:none} a:hover{text-decoration:underline}
+  .nav{position:sticky;top:0;background:rgba(13,17,23,.92);backdrop-filter:blur(8px);border-bottom:1px solid var(--line);z-index:10}
+  .nav-in{display:flex;justify-content:space-between;align-items:center;padding:14px 0}
+  .nav nav a{margin-left:22px;font-size:15px}
+  .nav .cta{border:1px solid var(--accent);border-radius:8px;padding:6px 14px;margin-left:22px}
   header{padding:28px 0 4px;display:flex;justify-content:space-between;align-items:center}
   .logo{font-weight:800;font-size:20px} .logo span{color:var(--accent)}
   nav a{color:var(--muted);text-decoration:none;margin-left:18px;font-size:15px}
@@ -28,11 +33,11 @@
 </style>
 </head>
 <body>
+<div class="nav"><div class="wrap nav-in">
+  <div class="logo">Fragment <span>API</span></div>
+  <nav><a href="index.html">Home</a><a href="docs.html">Docs</a><a href="sdk.html">SDK</a><a href="https://github.com/mboxcommunity/fragment-api">GitHub</a></nav>
+</div></div>
 <div class="wrap">
-  <header>
-    <div class="logo">Fragment <span>API</span></div>
-    <nav><a href="index.html">Home</a><a href="docs.html">Docs</a><a href="https://github.com/mboxcommunity/fragment-api">GitHub</a></nav>
-  </header>
 
   <h1>Documentation</h1>
   <p>Base URL: <code>https://fragment-api.mboxcommunity.org</code> · All responses use the envelope <code>{"success": true, …}</code> or <code>{"success": false, "error": {"error_code": "…", "message": "…"}}</code>.</p>

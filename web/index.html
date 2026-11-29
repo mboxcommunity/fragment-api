@@ -6,114 +6,196 @@
 <title>Fragment API — Telegram Stars &amp; Premium, without your seed</title>
 <meta name="description" content="A Fragment API for Telegram Stars and Premium with local signing: your wallet seed never leaves your server. KYC mode, 0.01% fee.">
 <style>
-  :root{--bg:#0d1117;--panel:#161b22;--line:#2a3138;--text:#e8edf2;--muted:#9aa7b1;--accent:#2ec4b6;--gold:#d4a017}
-  *{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-  .wrap{max-width:920px;margin:0 auto;padding:0 20px}
-  header{padding:56px 0 8px} .logo{font-weight:800;font-size:20px;letter-spacing:.2px}
+  :root{--bg:#0d1117;--panel:#131922;--panel2:#0a0e13;--line:#232c36;--text:#e8edf2;--muted:#93a1ae;--accent:#2ec4b6;--accent-dim:rgba(46,196,182,.12)}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:16px/1.65 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:1060px;margin:0 auto;padding:0 22px}
+  a{color:var(--accent);text-decoration:none}
+  a:hover{text-decoration:underline}
+  /* nav */
+  .nav{position:sticky;top:0;background:rgba(13,17,23,.92);backdrop-filter:blur(8px);border-bottom:1px solid var(--line);z-index:10}
+  .nav-in{display:flex;justify-content:space-between;align-items:center;padding:14px 0}
+  .logo{font-weight:800;font-size:19px;letter-spacing:.2px;color:var(--text)}
   .logo span{color:var(--accent)}
-  .topnav{display:flex;justify-content:space-between;align-items:center;padding-top:26px}
-  .topnav nav a{color:var(--muted);text-decoration:none;margin-left:18px;font-size:15px}
-  .topnav nav a:hover{color:var(--accent)}
-  h1{font-size:40px;line-height:1.15;margin:18px 0 12px}
+  .nav nav a{color:var(--muted);margin-left:22px;font-size:15px}
+  .nav nav a:hover{color:var(--accent);text-decoration:none}
+  .nav .cta{border:1px solid var(--accent);color:var(--accent);border-radius:8px;padding:6px 14px;margin-left:22px}
+  /* hero */
+  .hero{padding:72px 0 30px}
+  .eyebrow{text-transform:uppercase;letter-spacing:.22em;font-size:12.5px;font-weight:700;color:var(--accent);margin:0 0 16px}
+  h1{font-size:44px;line-height:1.13;margin:0 0 16px;letter-spacing:-.01em}
   h1 .hl{color:var(--accent)}
-  .sub{color:var(--muted);font-size:18px;max-width:640px}
-  .badges{display:flex;gap:10px;flex-wrap:wrap;margin:22px 0 8px}
-  .badge{border:1px solid var(--line);background:var(--panel);border-radius:999px;padding:6px 14px;font-size:14px}
-  .badge b{color:var(--accent)}
-  section{padding:34px 0;border-top:1px solid var(--line);margin-top:34px}
-  h2{font-size:24px;margin:0 0 14px} h3{margin:20px 0 6px}
-  p,li{color:var(--muted)} b,strong{color:var(--text)}
-  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}
-  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px}
-  .card h3{margin-top:0;color:var(--text)}
+  .sub{color:var(--muted);font-size:18.5px;max-width:660px;margin:0}
+  .chips{display:flex;gap:10px;flex-wrap:wrap;margin:26px 0 34px}
+  .chip{border:1px solid var(--line);background:var(--panel);border-radius:999px;padding:6px 15px;font-size:14px;color:var(--muted)}
+  .chip b{color:var(--text)}
+  .hero-grid{display:grid;grid-template-columns:1.15fr .85fr;gap:18px;align-items:stretch}
+  @media(max-width:820px){.hero-grid{grid-template-columns:1fr}h1{font-size:34px}}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:22px}
+  .card h3{margin:0 0 8px;font-size:15px;text-transform:uppercase;letter-spacing:.12em;color:var(--muted);font-weight:700}
+  .card p{color:var(--muted);margin:6px 0}
   code,pre{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
-  pre{background:#0a0e13;border:1px solid var(--line);border-radius:10px;padding:16px;overflow:auto;font-size:13.5px;color:#c9e7e2}
-  table{width:100%;border-collapse:collapse;font-size:14.5px}
-  th,td{border-bottom:1px solid var(--line);padding:9px 8px;text-align:left;vertical-align:top}
-  th{color:var(--text)} td{color:var(--muted)} td code{color:var(--accent)}
-  .fee{font-size:44px;font-weight:800;color:var(--accent)}
-  footer{padding:36px 0 48px;color:var(--muted);font-size:14px;border-top:1px solid var(--line);margin-top:34px}
-  a{color:var(--accent)}
+  pre{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:15px;overflow:auto;font-size:13.5px;color:#c9e7e2;margin:10px 0}
+  .endpoint{font-size:20px;font-weight:700;word-break:break-all}
+  .live-dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#3fb96f;margin-right:8px;vertical-align:1px}
+  .live-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:14px}
+  @media(max-width:820px){.live-grid{grid-template-columns:1fr}}
+  .stat{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:13px 15px}
+  .stat .k{font-size:12.5px;text-transform:uppercase;letter-spacing:.12em;color:var(--muted)}
+  .stat .v{font-size:19px;font-weight:700;margin-top:3px}
+  /* sections */
+  section{padding:58px 0 6px}
+  .sec-head{max-width:680px;margin-bottom:26px}
+  h2{font-size:29px;margin:0 0 10px;letter-spacing:-.01em}
+  .lead{color:var(--muted);font-size:17px;margin:0}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+  @media(max-width:820px){.grid2,.grid3{grid-template-columns:1fr}}
+  .mode .price{font-size:34px;font-weight:800;color:var(--accent);margin:4px 0}
+  .steps{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+  @media(max-width:820px){.steps{grid-template-columns:1fr}}
+  .step .num{font-size:15px;font-weight:800;color:var(--accent);background:var(--accent-dim);display:inline-block;border-radius:8px;padding:3px 11px;margin-bottom:10px}
+  .step h3{text-transform:none;letter-spacing:0;font-size:17.5px;color:var(--text)}
+  .fee-big{font-size:46px;font-weight:800;color:var(--accent);line-height:1.1}
+  .btn{display:inline-block;border-radius:10px;padding:11px 22px;font-weight:700;font-size:15.5px}
+  .btn-solid{background:var(--accent);color:#06231f}
+  .btn-solid:hover{text-decoration:none;opacity:.92}
+  .btn-ghost{border:1px solid var(--line);color:var(--text)}
+  .btn-ghost:hover{text-decoration:none;border-color:var(--accent);color:var(--accent)}
+  .cta-row{display:flex;gap:12px;flex-wrap:wrap;margin-top:18px}
+  footer{margin-top:64px;border-top:1px solid var(--line);padding:30px 0 44px;color:var(--muted);font-size:14px}
+  .foot-in{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
+  footer a{color:var(--muted);margin-left:16px}
+  footer a:hover{color:var(--accent)}
 </style>
 </head>
 <body>
+
+<div class="nav"><div class="wrap nav-in">
+  <div class="logo">Fragment <span>API</span></div>
+  <nav>
+    <a href="docs.html">Docs</a><a href="sdk.html">SDK</a><a href="https://github.com/mboxcommunity/fragment-api">GitHub</a><a class="cta" href="sdk.html">Get started</a>
+  </nav>
+</div></div>
+
 <div class="wrap">
-  <div class="topnav">
-    <div class="logo">Fragment <span>API</span></div>
-    <nav><a href="index.html">Home</a><a href="docs.html">Docs</a><a href="https://github.com/mboxcommunity/fragment-api">GitHub</a></nav>
+  <div class="hero">
+    <p class="eyebrow">Production REST API</p>
+    <h1>Telegram Stars &amp; Premium,<br><span class="hl">signed on your server.</span></h1>
+    <p class="sub">Buy Telegram Stars and Premium through a documented API with local signing — our server prepares the payment, your SDK verifies and signs it. Your wallet seed never leaves your machine.</p>
+    <div class="chips">
+      <div class="chip"><b>KYC</b> mode only</div>
+      <div class="chip">Fee <b>0.01%</b></div>
+      <div class="chip"><b>TON</b> &amp; <b>USDT</b> on TON</div>
+      <div class="chip"><b>No seed</b> — ever</div>
+    </div>
+    <div class="hero-grid">
+      <div class="card">
+        <h3>Public request — no credentials</h3>
+        <pre>curl https://fragment-api.mboxcommunity.org/api/v1/commission/rates</pre>
+        <p>Health and commission rates are public. Safe to call before checkout.</p>
+        <div class="live-grid">
+          <div class="stat"><div class="k">API status</div><div class="v" id="stHealth">Checking…</div></div>
+          <div class="stat"><div class="k">Commission</div><div class="v" id="stFee">Checking…</div></div>
+          <div class="stat"><div class="k">Mode</div><div class="v">KYC only</div></div>
+        </div>
+      </div>
+      <div class="card">
+        <h3>Production endpoint</h3>
+        <p class="endpoint">fragment-api.mboxcommunity.org</p>
+        <p><span class="live-dot"></span>Live — the panel on the left reads this endpoint in real time.</p>
+        <p>REST + a Python SDK with the full verification checklist built in. Source is public — audit exactly what signs your payments.</p>
+        <p><a href="https://github.com/mboxcommunity/fragment-api">View the source →</a></p>
+      </div>
+    </div>
   </div>
-  <header>
-    <h1>Buy Telegram Stars &amp; Premium.<br><span class="hl">Your seed never leaves your server.</span></h1>
-    <p class="sub">An independent Fragment purchasing API with <b>local signing</b>. Our server prepares the payment — your SDK checks it and signs it on your machine. We never see, receive, or store your wallet seed.</p>
-    <div class="badges">
-      <div class="badge">Fee <b>0.01%</b></div>
-      <div class="badge"><b>KYC</b> mode only</div>
-      <div class="badge">TON &amp; USDT on TON</div>
-      <div class="badge">Python SDK</div>
+
+  <section>
+    <div class="sec-head">
+      <p class="eyebrow">Operating mode</p>
+      <h2>One mode, on purpose.</h2>
+      <p class="lead">Purchases always run under your own Fragment account and your own wallet. There is no mode where strangers' orders flow through our account — and no mode where your seed flows to our server.</p>
     </div>
-  </header>
-
-  <section>
-    <h2>How it works</h2>
-    <div class="grid">
-      <div class="card"><h3>1. You place an order</h3><p>Call the API with your Fragment session and the recipient. We create the order on Fragment and prepare the exact payment transaction.</p></div>
-      <div class="card"><h3>2. Your SDK verifies</h3><p>The SDK checks the prepared payment against <i>your</i> order: pinned Fragment addresses, your own wallet only, fee within the cap, short expiry, your spend limits.</p></div>
-      <div class="card"><h3>3. Your SDK signs</h3><p>Signing happens locally with your seed, on your server. The signed transaction is submitted, we confirm delivery with Fragment, and the order closes.</p></div>
+    <div class="grid2">
+      <div class="card mode">
+        <h3>KYC · your account</h3>
+        <div class="price">0.01%</div>
+        <p>Use your own Fragment session from a trusted backend. The fee travels as its own leg inside your signed transaction — verify every fee on-chain.</p>
+      </div>
+      <div class="card mode">
+        <h3>No-KYC · not offered</h3>
+        <div class="price" style="color:var(--muted)">—</div>
+        <p>We don't route third-party purchases through our Fragment account. If a service offers you no-KYC buying, ask whose account — and whose risk — stands behind it.</p>
+      </div>
     </div>
   </section>
 
   <section>
-    <h2>Pricing</h2>
-    <div class="fee">0.01%</div>
-    <p>The fee travels inside your own signed transaction as a separate leg to our pinned fee wallet — you can verify every fee on-chain, and your SDK refuses to sign if the fee exceeds the cap you set.</p>
-    <p>We offer <b>KYC mode only</b>: purchases run under your own Fragment account and your own wallet. There is no no-KYC mode — we do not route strangers' purchases through our account, and we never ask for your seed "for convenience".</p>
+    <div class="sec-head">
+      <p class="eyebrow">Three-step integration</p>
+      <h2>Order. Verify. Sign.</h2>
+      <p class="lead">The purchase path separates preparation from signing, so the only component that ever touches your seed is your own SDK.</p>
+    </div>
+    <div class="steps">
+      <div class="card step"><span class="num">01</span><h3>Read public state</h3><p>Fetch health and commission rates immediately before creating an order. No key needed for public reads.</p></div>
+      <div class="card step"><span class="num">02</span><h3>Create &amp; verify</h3><p>The API creates the order on Fragment and returns the prepared payment. Your SDK checks it against your request: pinned addresses, fee cap, spend limits, short expiry.</p></div>
+      <div class="card step"><span class="num">03</span><h3>Sign locally, resolve by id</h3><p>Your SDK signs on your server and submits. Follow the order id to a final state — never retry blindly after a payment may have been signed.</p></div>
+    </div>
   </section>
 
   <section>
-    <h2>Quick start</h2>
-    <pre># SDK source: github.com/mboxcommunity/fragment-api (sdk/)
-
-from fragment_api_sdk import FragmentAPI
-
-api = FragmentAPI(api_key="mfrag_…", seed="&lt;24 words — stays on your server&gt;",
-                  max_ton_per_order=5_000_000_000)   # mandatory spend limit
-
-order = api.buy_stars(username="@durov", amount=100)   # verified + signed locally
-print(order.status)   # success</pre>
+    <div class="sec-head">
+      <p class="eyebrow">Production boundaries</p>
+      <h2>Evidence you can build around.</h2>
+      <p class="lead">The contract separates public reads from sensitive purchase work — and keeps the sensitive parts on your side.</p>
+    </div>
+    <div class="grid3">
+      <div class="card"><h3>Seed-free by design</h3><p>No endpoint accepts a wallet seed. Fragment cookies are session tokens — revocable, and unable to move funds on their own.</p></div>
+      <div class="card"><h3>Pinned addresses</h3><p>Fragment and fee addresses are pinned in the SDK release. A server can never rename them at runtime.</p></div>
+      <div class="card"><h3>Explicit completion</h3><p>Every order carries an id and a final status. Uncertain outcomes reconcile by id — a purchase is never paid twice.</p></div>
+    </div>
   </section>
 
   <section>
-    <h2>API reference</h2>
-    <table>
-      <tr><th>Method</th><th>Path</th><th>Purpose</th></tr>
-      <tr><td>GET</td><td><code>/health</code></td><td>Availability</td></tr>
-      <tr><td>GET</td><td><code>/api/v1/prices</code></td><td>Current Stars prices</td></tr>
-      <tr><td>GET</td><td><code>/api/v1/commission/rates</code></td><td>Fee rates (0.01% KYC)</td></tr>
-      <tr><td>POST</td><td><code>/api/v1/session</code></td><td>Open a session (API key + Fragment cookies + your account)</td></tr>
-      <tr><td>POST</td><td><code>/api/v1/stars/buy</code></td><td>Create a Stars order → prepared payment</td></tr>
-      <tr><td>POST</td><td><code>/api/v1/premium/buy</code></td><td>Create a Premium order (3 / 6 / 12 months)</td></tr>
-      <tr><td>POST</td><td><code>/api/v1/premium/check-eligibility</code></td><td>Check a Premium recipient</td></tr>
-      <tr><td>POST</td><td><code>/api/v1/orders/{id}/submit</code></td><td>Submit your locally-signed transaction</td></tr>
-      <tr><td>GET</td><td><code>/api/v1/orders/{id}</code></td><td>Order status — reconcile by id, never re-pay blindly</td></tr>
-    </table>
-    <p>API base: <code>https://fragment-api.mboxcommunity.org</code> · Full reference: <a href="docs.html">Documentation</a></p>
+    <div class="sec-head">
+      <p class="eyebrow">Pricing</p>
+      <h2>Simple, on-chain.</h2>
+    </div>
+    <div class="card">
+      <div class="fee-big">0.01%</div>
+      <p style="max-width:640px">Of the Fragment price, per successful order. For TON orders the fee is a separate leg inside your own signed transaction; for USDT orders it is recorded in the order ledger and settled periodically. Your SDK independently refuses to sign any payment whose fee exceeds the cap you set.</p>
+    </div>
   </section>
 
   <section>
-    <h2>Security model</h2>
-    <ul>
-      <li><b>Seed-free by design.</b> No endpoint accepts a seed. If any "Fragment API" asks you to send your seed to its server, that is a design choice — not a requirement.</li>
-      <li><b>Pinned addresses.</b> The SDK only pays Fragment addresses and a fee wallet that are pinned in the SDK release — never addresses a server names at runtime.</li>
-      <li><b>Mandatory spend limits.</b> Nothing is signed unless you set per-order limits.</li>
-      <li><b>Short-lived signatures.</b> Signed messages expire within 120 seconds and can only be re-signed with the same seqno — a payment can never be made twice.</li>
-      <li><b>Reconcile, never re-pay.</b> Uncertain outcomes are resolved by order id, not by sending the purchase again.</li>
-    </ul>
+    <div class="sec-head">
+      <p class="eyebrow">Choose your start</p>
+      <h2>Integrate the API, or read the code first.</h2>
+      <p class="lead">Everything — engine, API, SDK — is open source. Start with the SDK, or build directly against the REST reference.</p>
+    </div>
+    <div class="cta-row">
+      <a class="btn btn-solid" href="sdk.html">Get the SDK</a>
+      <a class="btn btn-ghost" href="docs.html">Read the docs</a>
+      <a class="btn btn-ghost" href="https://github.com/mboxcommunity/fragment-api">GitHub</a>
+    </div>
   </section>
 
   <footer>
-    Fragment API by MBOX Community. An independent service — not affiliated with Telegram or Fragment.
-    Purchases are executed on Fragment under your own account; Fragment's terms apply.
+    <div class="foot-in">
+      <div>Fragment API by MBOX Community. Independent service — not affiliated with Telegram or Fragment.</div>
+      <div><a href="docs.html">Docs</a><a href="sdk.html">SDK</a><a href="https://github.com/mboxcommunity/fragment-api">GitHub</a></div>
+    </div>
   </footer>
 </div>
+
+<script>
+  const API = "https://fragment-api.mboxcommunity.org";
+  fetch(API + "/health").then(r => r.json()).then(j => {
+    document.getElementById("stHealth").textContent = j.success ? "Live" : "Down";
+  }).catch(() => { document.getElementById("stHealth").textContent = "—"; });
+  fetch(API + "/api/v1/commission/rates").then(r => r.json()).then(j => {
+    document.getElementById("stFee").textContent = j.success ? (j.kyc_percent + "% · KYC") : "—";
+  }).catch(() => { document.getElementById("stFee").textContent = "—"; });
+</script>
 </body>
 </html>

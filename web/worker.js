@@ -2,6 +2,7 @@
 // Serves the static landing + docs pages (injected at deploy time).
 const INDEX_B64 = "__INDEX_B64__";
 const DOCS_B64 = "__DOCS_B64__";
+const SDK_B64 = "__SDK_B64__";
 
 function page(b64) {
   const bin = atob(b64);
@@ -23,6 +24,9 @@ export default {
     }
     if (url.pathname === "/docs" || url.pathname === "/docs.html") {
       return page(DOCS_B64);
+    }
+    if (url.pathname === "/sdk" || url.pathname === "/sdk.html") {
+      return page(SDK_B64);
     }
     return new Response("Not found", { status: 404 });
   },

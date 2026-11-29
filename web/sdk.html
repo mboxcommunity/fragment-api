@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Python SDK &amp; REST — Fragment API</title>
+<meta name="description" content="Fragment API Python SDK with local signing, and direct REST examples for integrating Telegram Stars and Premium purchases.">
+<style>
+  :root{--bg:#0d1117;--panel:#131922;--panel2:#0a0e13;--line:#232c36;--text:#e8edf2;--muted:#93a1ae;--accent:#2ec4b6;--accent-dim:rgba(46,196,182,.12)}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:16px/1.65 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:1060px;margin:0 auto;padding:0 22px}
+  a{color:var(--accent);text-decoration:none} a:hover{text-decoration:underline}
+  .nav{position:sticky;top:0;background:rgba(13,17,23,.92);backdrop-filter:blur(8px);border-bottom:1px solid var(--line);z-index:10}
+  .nav-in{display:flex;justify-content:space-between;align-items:center;padding:14px 0}
+  .logo{font-weight:800;font-size:19px;color:var(--text)} .logo span{color:var(--accent)}
+  .nav nav a{color:var(--muted);margin-left:22px;font-size:15px}
+  .nav nav a:hover{color:var(--accent);text-decoration:none}
+  .nav .cta{border:1px solid var(--accent);color:var(--accent);border-radius:8px;padding:6px 14px;margin-left:22px}
+  .eyebrow{text-transform:uppercase;letter-spacing:.22em;font-size:12.5px;font-weight:700;color:var(--accent);margin:0 0 14px}
+  h1{font-size:36px;margin:44px 0 10px;letter-spacing:-.01em}
+  h2{font-size:25px;margin:46px 0 10px;padding-top:30px;border-top:1px solid var(--line)}
+  h3{margin:24px 0 6px;font-size:17.5px}
+  p,li{color:var(--muted)} b,strong{color:var(--text)}
+  code,pre{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+  code{color:var(--accent);font-size:.92em}
+  pre{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:16px;overflow:auto;font-size:13.5px;color:#c9e7e2}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  @media(max-width:820px){.grid2{grid-template-columns:1fr}}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:22px}
+  .card h3{margin-top:0}
+  .methods{columns:2;column-gap:28px;padding-left:18px}
+  @media(max-width:820px){.methods{columns:1}}
+  .methods li{margin:5px 0}
+  .btn{display:inline-block;border-radius:10px;padding:11px 22px;font-weight:700;font-size:15.5px}
+  .btn-solid{background:var(--accent);color:#06231f}
+  .btn-ghost{border:1px solid var(--line);color:var(--text)}
+  .cta-row{display:flex;gap:12px;flex-wrap:wrap;margin-top:16px}
+  footer{margin-top:64px;border-top:1px solid var(--line);padding:30px 0 44px;color:var(--muted);font-size:14px}
+  footer a{color:var(--muted);margin-left:16px} footer a:hover{color:var(--accent)}
+  .foot-in{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
+</style>
+</head>
+<body>
+
+<div class="nav"><div class="wrap nav-in">
+  <div class="logo">Fragment <span>API</span></div>
+  <nav>
+    <a href="docs.html">Docs</a><a href="sdk.html">SDK</a><a href="https://github.com/mboxcommunity/fragment-api">GitHub</a><a class="cta" href="index.html">Home</a>
+  </nav>
+</div></div>
+
+<div class="wrap">
+  <h1>Python SDK &amp; REST</h1>
+  <p style="max-width:680px">Two ways in: the Python SDK — which verifies and signs locally — or direct REST from any backend. Either way, the seed stays on your server.</p>
+
+  <h2>Install and choose an integration</h2>
+  <div class="grid2">
+    <div class="card">
+      <h3>Python SDK</h3>
+      <p>Current version: <b>0.1.0</b> · Uses <code>https://fragment-api.mboxcommunity.org</code> by default.</p>
+      <p>The SDK is part of the public repository — read it before you run it; it is the component that signs.</p>
+      <pre>git clone https://github.com/mboxcommunity/fragment-api
+# SDK: fragment-api/sdk/fragment_api_sdk.py
+# Requires: Python 3.10+, Node 18+ (TON signing helper)</pre>
+    </div>
+    <div class="card">
+      <h3>Direct REST</h3>
+      <p>No published TypeScript SDK. Use the standard <code>fetch</code> API against the REST service from Node.js or any server-side language.</p>
+      <pre>https://fragment-api.mboxcommunity.org</pre>
+      <p>If you sign without our SDK, your signer must implement the same <a href="docs.html">verification checklist</a> — pinned addresses, fee cap, spend limits, short expiry.</p>
+    </div>
+  </div>
+
+  <h2>Code examples</h2>
+  <h3>Buy Stars with the Python SDK</h3>
+  <pre>from fragment_api_sdk import FragmentAPI
+
+api = FragmentAPI(api_key="mfrag_…",
+                  cookies={"stel_ssid": "…", "stel_dt": "…", "stel_token": "…"},
+                  seed="&lt;24 words — never leaves this machine&gt;",
+                  max_ton_per_order=5_000_000_000)   # mandatory spend limit
+
+order = api.buy_stars("@durov", 100)        # verify → sign locally → submit
+print(order["status"])                      # success</pre>
+  <h3>Buy Premium</h3>
+  <pre>order = api.buy_premium("@durov", 12)       # 3 | 6 | 12 months</pre>
+  <h3>Read status, prices, and rates</h3>
+  <pre># Python
+print(api.get_order(order["id"]))
+
+# REST equivalents
+curl https://fragment-api.mboxcommunity.org/health
+curl https://fragment-api.mboxcommunity.org/api/v1/commission/rates
+curl https://fragment-api.mboxcommunity.org/api/v1/prices</pre>
+
+  <h2>Public methods</h2>
+  <ul class="methods">
+    <li><code>buy_stars(username, amount, currency, idempotency_key)</code></li>
+    <li><code>buy_premium(username, months, currency, idempotency_key)</code></li>
+    <li><code>get_order(order_id)</code></li>
+    <li>REST <code>GET /health</code></li>
+    <li>REST <code>GET /api/v1/prices</code></li>
+    <li>REST <code>GET /api/v1/commission/rates</code></li>
+    <li>REST <code>POST /api/v1/premium/check-eligibility</code></li>
+    <li>REST <code>GET /api/v1/orders</code></li>
+  </ul>
+
+  <h2>Build from a working reference</h2>
+  <p>Start with the full REST reference, browse the engine source, or read how the purchase flow works end to end.</p>
+  <div class="cta-row">
+    <a class="btn btn-solid" href="docs.html">REST reference</a>
+    <a class="btn btn-ghost" href="https://github.com/mboxcommunity/fragment-api">Browse the source</a>
+  </div>
+
+  <footer>
+    <div class="foot-in">
+      <div>Fragment API by MBOX Community. Independent service — not affiliated with Telegram or Fragment.</div>
+      <div><a href="index.html">Home</a><a href="docs.html">Docs</a><a href="https://github.com/mboxcommunity/fragment-api">GitHub</a></div>
+    </div>
+  </footer>
+</div>
+</body>
+</html>
