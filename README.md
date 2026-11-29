@@ -6,8 +6,7 @@ Your wallet seed never leaves your server — no endpoint accepts a seed.
 
 - **API:** https://fragment-api.mboxcommunity.org
 - **Web / docs:** https://fragment.mboxcommunity.org
-- **Fee:** 0.01% (KYC mode) — a ceiling, not an intro rate. It will never
-  increase; as volume grows it may decrease.
+- **Fee:** 0.01% (KYC mode).
 - **Mode:** KYC only. Purchases run under *your* Fragment account and
   *your* wallet. There is no no-KYC mode.
 

@@ -106,8 +106,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/api/v1/commission/rates":
                 return self._send(200, ok(
                     kyc_percent=FEE_PERCENT, no_kyc=None,
-                    note="KYC only. Fee is a ceiling: it may decrease "
-                         "with volume, never increase."))
+                    note="KYC only."))
             if self.path == "/api/v1/prices":
                 return self._prices()
             m = re.fullmatch(r"/api/v1/orders/([A-Za-z0-9_]+)", self.path)

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Fragment API — Telegram Stars &amp; Premium, without your seed</title>
-<meta name="description" content="A Fragment API for Telegram Stars and Premium with local signing: your wallet seed never leaves your server. KYC mode, 0.01% fee ceiling.">
+<meta name="description" content="A Fragment API for Telegram Stars and Premium with local signing: your wallet seed never leaves your server. KYC mode, 0.01% fee.">
 <style>
   :root{--bg:#0d1117;--panel:#161b22;--line:#2a3138;--text:#e8edf2;--muted:#9aa7b1;--accent:#2ec4b6;--gold:#d4a017}
   *{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
@@ -40,7 +40,7 @@
     <h1>Buy Telegram Stars &amp; Premium.<br><span class="hl">Your seed never leaves your server.</span></h1>
     <p class="sub">An independent Fragment purchasing API with <b>local signing</b>. Our server prepares the payment — your SDK checks it and signs it on your machine. We never see, receive, or store your wallet seed.</p>
     <div class="badges">
-      <div class="badge">Fee <b>0.01%</b> ceiling</div>
+      <div class="badge">Fee <b>0.01%</b></div>
       <div class="badge"><b>KYC</b> mode only</div>
       <div class="badge">TON &amp; USDT on TON</div>
       <div class="badge">Python SDK</div>
@@ -59,7 +59,7 @@
   <section>
     <h2>Pricing</h2>
     <div class="fee">0.01%</div>
-    <p><b>That is the ceiling, not an introductory rate.</b> The fee will never increase. As volume grows, it may decrease. The fee travels inside your own signed transaction as a separate leg to our pinned fee wallet — you can verify every fee on-chain, and your SDK refuses to sign if the fee exceeds the cap you set.</p>
+    <p>The fee travels inside your own signed transaction as a separate leg to our pinned fee wallet — you can verify every fee on-chain, and your SDK refuses to sign if the fee exceeds the cap you set.</p>
     <p>We offer <b>KYC mode only</b>: purchases run under your own Fragment account and your own wallet. There is no no-KYC mode — we do not route strangers' purchases through our account, and we never ask for your seed "for convenience".</p>
   </section>
 

@@ -1,7 +1,7 @@
 # Fragment Purchase Flow — Protocol Research
 
 Researched 2026-11-29 from public open-source clients only. Purpose: design our own
-local-signing Fragment API service (KYC-only, fee 0.01% ceiling) on
+local-signing Fragment API service (KYC-only, fee 0.01%) on
 fragment-api.mboxcommunity.org / fragment.mboxcommunity.org.
 
 Sources:

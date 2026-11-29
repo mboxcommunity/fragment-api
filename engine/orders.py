@@ -4,7 +4,7 @@ Order lifecycle: created -> prepared -> submitted -> processing ->
 success | failed | ambiguous. An `ambiguous` order is NEVER re-paid;
 it is reconciled by id (standing rule from every public implementation).
 
-Fees: our Fragment API fee is 0.01% (ceiling, owner 2026-11-29). In the
+Fees: our Fragment API fee is 0.01%. In the
 local-signing design the fee travels as a leg inside the customer's own
 signed transaction, so the ledger is an accounting record + audit trail,
 not a debt: each successful order records fee_amount actually paid.
@@ -16,7 +16,7 @@ import threading
 import time
 import uuid
 
-FEE_PERCENT = 0.01  # ceiling; may only decrease (owner rule 2026-11-29)
+FEE_PERCENT = 0.01  # our service fee (owner 2026-11-29)
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS orders (

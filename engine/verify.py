@@ -17,7 +17,7 @@ PINNED_FRAGMENT_ADDRESSES = {
     "UQBeab7D38RIwypegbN7YZgQzwDbb8QfMMwY8ouJc3qPl4CJ",
 }
 
-DEFAULT_MAX_FEE_PERCENT = 0.01      # our service fee ceiling (owner, 2026-11-29)
+DEFAULT_MAX_FEE_PERCENT = 0.01      # our service fee (owner, 2026-11-29)
 HARD_MAX_FEE_PERCENT = 5.0          # SDK-side absolute cap, user-configurable
 MAX_SIGNED_TTL_S = 120              # signed message lifetime clamp
 
