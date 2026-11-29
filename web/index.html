@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fragment API — Telegram Stars &amp; Premium, without your seed</title>
+<meta name="description" content="A Fragment API for Telegram Stars and Premium with local signing: your wallet seed never leaves your server. KYC mode, 0.01% fee ceiling.">
+<style>
+  :root{--bg:#0d1117;--panel:#161b22;--line:#2a3138;--text:#e8edf2;--muted:#9aa7b1;--accent:#2ec4b6;--gold:#d4a017}
+  *{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  .wrap{max-width:920px;margin:0 auto;padding:0 20px}
+  header{padding:56px 0 8px} .logo{font-weight:800;font-size:20px;letter-spacing:.2px}
+  .logo span{color:var(--accent)}
+  h1{font-size:40px;line-height:1.15;margin:18px 0 12px}
+  h1 .hl{color:var(--accent)}
+  .sub{color:var(--muted);font-size:18px;max-width:640px}
+  .badges{display:flex;gap:10px;flex-wrap:wrap;margin:22px 0 8px}
+  .badge{border:1px solid var(--line);background:var(--panel);border-radius:999px;padding:6px 14px;font-size:14px}
+  .badge b{color:var(--accent)}
+  section{padding:34px 0;border-top:1px solid var(--line);margin-top:34px}
+  h2{font-size:24px;margin:0 0 14px} h3{margin:20px 0 6px}
+  p,li{color:var(--muted)} b,strong{color:var(--text)}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px}
+  .card h3{margin-top:0;color:var(--text)}
+  code,pre{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+  pre{background:#0a0e13;border:1px solid var(--line);border-radius:10px;padding:16px;overflow:auto;font-size:13.5px;color:#c9e7e2}
+  table{width:100%;border-collapse:collapse;font-size:14.5px}
+  th,td{border-bottom:1px solid var(--line);padding:9px 8px;text-align:left;vertical-align:top}
+  th{color:var(--text)} td{color:var(--muted)} td code{color:var(--accent)}
+  .fee{font-size:44px;font-weight:800;color:var(--accent)}
+  footer{padding:36px 0 48px;color:var(--muted);font-size:14px;border-top:1px solid var(--line);margin-top:34px}
+  a{color:var(--accent)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo">Fragment <span>API</span></div>
+    <h1>Buy Telegram Stars &amp; Premium.<br><span class="hl">Your seed never leaves your server.</span></h1>
+    <p class="sub">An independent Fragment purchasing API with <b>local signing</b>. Our server prepares the payment — your SDK checks it and signs it on your machine. We never see, receive, or store your wallet seed.</p>
+    <div class="badges">
+      <div class="badge">Fee <b>0.01%</b> ceiling</div>
+      <div class="badge"><b>KYC</b> mode only</div>
+      <div class="badge">TON &amp; USDT on TON</div>
+      <div class="badge">Python SDK</div>
+    </div>
+  </header>
+
+  <section>
+    <h2>How it works</h2>
+    <div class="grid">
+      <div class="card"><h3>1. You place an order</h3><p>Call the API with your Fragment session and the recipient. We create the order on Fragment and prepare the exact payment transaction.</p></div>
+      <div class="card"><h3>2. Your SDK verifies</h3><p>The SDK checks the prepared payment against <i>your</i> order: pinned Fragment addresses, your own wallet only, fee within the cap, short expiry, your spend limits.</p></div>
+      <div class="card"><h3>3. Your SDK signs</h3><p>Signing happens locally with your seed, on your server. The signed transaction is submitted, we confirm delivery with Fragment, and the order closes.</p></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Pricing</h2>
+    <div class="fee">0.01%</div>
+    <p><b>That is the ceiling, not an introductory rate.</b> The fee will never increase. As volume grows, it may decrease. The fee travels inside your own signed transaction as a separate leg to our pinned fee wallet — you can verify every fee on-chain, and your SDK refuses to sign if the fee exceeds the cap you set.</p>
+    <p>We offer <b>KYC mode only</b>: purchases run under your own Fragment account and your own wallet. There is no no-KYC mode — we do not route strangers' purchases through our account, and we never ask for your seed "for convenience".</p>
+  </section>
+
+  <section>
+    <h2>Quick start</h2>
+    <pre>pip install fragment-api-sdk   # coming soon
+
+from fragment_api_sdk import FragmentAPI
+
+api = FragmentAPI(api_key="mfrag_…", seed="&lt;24 words — stays on your server&gt;",
+                  max_ton_per_order=5_000_000_000)   # mandatory spend limit
+
+order = api.buy_stars(username="@durov", amount=100)   # verified + signed locally
+print(order.status)   # success</pre>
+  </section>
+
+  <section>
+    <h2>API reference</h2>
+    <table>
+      <tr><th>Method</th><th>Path</th><th>Purpose</th></tr>
+      <tr><td>GET</td><td><code>/health</code></td><td>Availability</td></tr>
+      <tr><td>GET</td><td><code>/api/v1/prices</code></td><td>Current Stars prices</td></tr>
+      <tr><td>GET</td><td><code>/api/v1/commission/rates</code></td><td>Fee rates (0.01% KYC)</td></tr>
+      <tr><td>POST</td><td><code>/api/v1/session</code></td><td>Open a session (API key + Fragment cookies + your account)</td></tr>
+      <tr><td>POST</td><td><code>/api/v1/stars/buy</code></td><td>Create a Stars order → prepared payment</td></tr>
+      <tr><td>POST</td><td><code>/api/v1/premium/buy</code></td><td>Create a Premium order (3 / 6 / 12 months)</td></tr>
+      <tr><td>POST</td><td><code>/api/v1/premium/check-eligibility</code></td><td>Check a Premium recipient</td></tr>
+      <tr><td>POST</td><td><code>/api/v1/orders/{id}/submit</code></td><td>Submit your locally-signed transaction</td></tr>
+      <tr><td>GET</td><td><code>/api/v1/orders/{id}</code></td><td>Order status — reconcile by id, never re-pay blindly</td></tr>
+    </table>
+    <p>API base: <code>https://fragment-api.mboxcommunity.org</code></p>
+  </section>
+
+  <section>
+    <h2>Security model</h2>
+    <ul>
+      <li><b>Seed-free by design.</b> No endpoint accepts a seed. If any "Fragment API" asks you to send your seed to its server, that is a design choice — not a requirement.</li>
+      <li><b>Pinned addresses.</b> The SDK only pays Fragment addresses and a fee wallet that are pinned in the SDK release — never addresses a server names at runtime.</li>
+      <li><b>Mandatory spend limits.</b> Nothing is signed unless you set per-order limits.</li>
+      <li><b>Short-lived signatures.</b> Signed messages expire within 120 seconds and can only be re-signed with the same seqno — a payment can never be made twice.</li>
+      <li><b>Reconcile, never re-pay.</b> Uncertain outcomes are resolved by order id, not by sending the purchase again.</li>
+    </ul>
+  </section>
+
+  <footer>
+    Fragment API by MBOX Community. An independent service — not affiliated with Telegram or Fragment.
+    Purchases are executed on Fragment under your own account; Fragment's terms apply.
+  </footer>
+</div>
+</body>
+</html>
