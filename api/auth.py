@@ -1,13 +1,17 @@
 """API keys + sessions for our Fragment API.
 
 Trust model (v1):
-- Customers receive an API key out-of-band (admin-issued after manual
-  verification). Keys are stored SHA-256 hashed only.
-- A session binds an API key to the customer's Fragment cookies +
+- API keys are OPTIONAL. A customer may open a session with an admin-
+  issued key (stored SHA-256 hashed only), or keyless: the public
+  customer id is derived from their own Fragment cookie
+  (pub_<sha256(stel_ssid)[:16]>), so a keyless session can only ever
+  act on the account its cookies belong to. Keyless session creation
+  is rate-limited per cookie and per IP (see RateLimiter).
+- A session binds the customer id to the customer's Fragment cookies +
   TON account object (derived by their SDK locally). Cookies live in
   server MEMORY only (never on disk), TTL-bound.
-- Planned hardening (documented, not yet built): replace the API-key +
-  cookie session with the ton_proof challenge flow (research doc (c)),
+- Planned hardening (documented, not yet built): replace the cookie
+  session with the ton_proof challenge flow (research doc (c)),
   so the session is cryptographically bound to the signing wallet.
 """
 
@@ -65,6 +69,29 @@ class KeyStore:
             self.db.execute("UPDATE api_keys SET active=0 WHERE key_hash=?",
                             (_hash(key),))
             self.db.commit()
+
+
+class RateLimiter:
+    """In-memory sliding-window limiter (per key). Used to bound
+    keyless session creation per cookie-hash and per client IP."""
+
+    def __init__(self, limit, window_s):
+        self.limit = limit
+        self.window = window_s
+        self._hits = {}
+        self._lock = threading.Lock()
+
+    def allow(self, key):
+        now = time.time()
+        with self._lock:
+            hits = [t for t in self._hits.get(key, [])
+                    if now - t < self.window]
+            if len(hits) >= self.limit:
+                self._hits[key] = hits
+                return False
+            hits.append(now)
+            self._hits[key] = hits
+            return True
 
 
 class SessionStore:

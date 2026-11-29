@@ -84,13 +84,13 @@
   <h3>Buy Stars with the Python SDK</h3>
   <pre>from fragment_api_sdk import FragmentAPI
 
-api = FragmentAPI(api_key="mfrag_…",
-                  cookies={"stel_ssid": "…", "stel_dt": "…", "stel_token": "…"},
+api = FragmentAPI(cookies={"stel_ssid": "…", "stel_dt": "…", "stel_token": "…"},
                   seed="&lt;24 words — never leaves this machine&gt;",
                   max_ton_per_order=5_000_000_000)   # mandatory spend limit
 
 order = api.buy_stars("@durov", 100)        # verify → sign locally → submit
 print(order["status"])                      # success</pre>
+  <p>No API key is needed — your Fragment cookies are the credential. (An admin-issued <code>api_key</code> may still be passed optionally.)</p>
   <h3>Buy Premium</h3>
   <pre>order = api.buy_premium("@durov", 12)       # 3 | 6 | 12 months</pre>
   <h3>Read status, prices, and rates</h3>
@@ -104,14 +104,18 @@ curl https://fragment-api.mboxcommunity.org/api/v1/prices</pre>
 
   <h2>Public methods</h2>
   <ul class="methods">
-    <li><code>buy_stars(username, amount, currency, idempotency_key)</code></li>
-    <li><code>buy_premium(username, months, currency, idempotency_key)</code></li>
+    <li><code>buy_stars(username, amount, currency, idempotency_key, max_cost, callback_url)</code></li>
+    <li><code>buy_premium(username, months, currency, idempotency_key, max_cost, callback_url)</code></li>
     <li><code>get_order(order_id)</code></li>
+    <li><code>wallet_balance()</code></li>
+    <li><code>create_queue(items, callback_url)</code> / <code>get_queue(job_id)</code></li>
     <li>REST <code>GET /health</code></li>
     <li>REST <code>GET /api/v1/prices</code></li>
     <li>REST <code>GET /api/v1/commission/rates</code></li>
     <li>REST <code>POST /api/v1/premium/check-eligibility</code></li>
     <li>REST <code>GET /api/v1/orders</code></li>
+    <li>REST <code>GET /api/v1/wallet/balance</code></li>
+    <li>REST <code>POST /api/v1/queue</code> / <code>GET /api/v1/queue/{id}</code></li>
   </ul>
 
   <h2>Build from a working reference</h2>

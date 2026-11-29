@@ -43,8 +43,9 @@ Your wallet seed never leaves your server — no endpoint accepts a seed.
 ```python
 from fragment_api_sdk import FragmentAPI
 
-api = FragmentAPI(api_key="mfrag_…", cookies={...}, seed="<24 words — stays on your server>",
+api = FragmentAPI(cookies={...}, seed="<24 words — stays on your server>",
                   max_ton_per_order=5_000_000_000)   # mandatory spend limit
+# No API key needed — cookies are the credential (api_key optional).
 order = api.buy_stars("@durov", 100)
 print(order["status"])   # success
 ```

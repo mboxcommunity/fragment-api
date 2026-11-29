@@ -20,13 +20,36 @@ session store and passed in per call.
 import base64
 import json
 import time
+import urllib.parse
 import urllib.request
+from decimal import Decimal, InvalidOperation
 
 from fragment_client import FragmentClient, FragmentError
 from orders import OrderStore, fee_for
 import verify as verify_mod
+import webhooks
 
 TONAPI_SEND = "https://tonapi.io/v2/blockchain/message"
+TONAPI_BASE = "https://tonapi.io/v2"
+USDT_MASTER = "EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs"
+
+# Decimal places of each currency's smallest unit (for max_cost).
+CURRENCY_DP = {"TON": 9, "USDT": 6}
+
+TERMINAL_STATUSES = ("success", "failed", "ambiguous")
+
+
+def _parse_max_cost(value, currency):
+    """max_cost arrives as a decimal string/number in whole currency
+    units (e.g. "1.25" TON). Return the cap in smallest units."""
+    try:
+        dec = Decimal(str(value))
+    except (InvalidOperation, ValueError):
+        raise ServiceError("VALIDATION_ERROR", "max_cost is not a number")
+    if dec <= 0:
+        raise ServiceError("VALIDATION_ERROR", "max_cost must be positive")
+    dp = CURRENCY_DP.get(currency, 9)
+    return int(dec * (10 ** dp))
 
 # Our fee wallet (friendly form). Configurable at deploy; the SDK pins
 # this address in its own release — a server can never rename it.
@@ -63,14 +86,49 @@ class FragmentService:
         self.fee_wallet = fee_wallet
         self.fee_percent = fee_percent  # None -> orders.FEE_PERCENT
 
+    # ---------- webhooks ----------
+    def _notify(self, order):
+        """Fire the order's webhook if it has one and is terminal.
+        Best-effort: webhook failures never affect the order flow."""
+        if not order or not order.get("callback_url"):
+            return
+        if order.get("status") not in TERMINAL_STATUSES:
+            return
+        webhooks.fire(order["callback_url"], {
+            "order_id": order["id"],
+            "status": order["status"],
+            "kind": order["product"],
+            "detail": {
+                "username": order.get("username"),
+                "amount": order.get("amount"),
+                "months": order.get("months"),
+                "currency": order.get("currency"),
+                "fee_amount": order.get("fee_amount"),
+                "cost_amount": order.get("cost_amount"),
+                "error": order.get("error"),
+            },
+        })
+
     # ---------- order creation ----------
     def create_order(self, customer_id, cookies, account, product,
                      username, currency="TON", amount=None, months=None,
-                     idempotency_key=None):
+                     idempotency_key=None, max_cost=None,
+                     callback_url=None):
+        cap = None
+        if max_cost is not None:
+            if currency != "TON":
+                # For USDT orders the purchase amount lives inside
+                # Fragment's opaque payment payload, so a whole-unit cap
+                # cannot be checked server-side; TON orders are exact.
+                raise ServiceError(
+                    "VALIDATION_ERROR",
+                    "max_cost is supported for TON orders only")
+            cap = _parse_max_cost(max_cost, currency)  # validates form
         order, fresh = self.store.create(
             customer_id, product, username, currency,
             "usdt_ton" if currency == "USDT" else "ton",
-            amount=amount, months=months, idempotency_key=idempotency_key)
+            amount=amount, months=months, idempotency_key=idempotency_key,
+            callback_url=callback_url)
         if not fresh:
             if order["status"] in ("prepared", "created") and order["payment_json"]:
                 return order, json.loads(order["payment_json"])
@@ -80,8 +138,9 @@ class FragmentService:
         if product == "stars":
             found = client.search_stars_recipient(username)
             if not found:
-                self.store.update(order["id"], status="failed",
-                                  error="USER_NOT_FOUND")
+                failed = self.store.update(order["id"], status="failed",
+                                           error="USER_NOT_FOUND")
+                self._notify(failed)
                 raise ServiceError("USER_NOT_FOUND", username)
             req_id, link = client.create_stars_order(
                 found["recipient"], int(amount), order["payment_method"],
@@ -89,8 +148,9 @@ class FragmentService:
         else:
             found = client.search_premium_recipient(username, int(months))
             if not found:
-                self.store.update(order["id"], status="failed",
-                                  error="USER_NOT_FOUND")
+                failed = self.store.update(order["id"], status="failed",
+                                           error="USER_NOT_FOUND")
+                self._notify(failed)
                 raise ServiceError("USER_NOT_FOUND", username)
             req_id, link = client.create_premium_order(
                 found["recipient"], int(months), order["payment_method"],
@@ -103,6 +163,17 @@ class FragmentService:
         if currency == "TON" and fee > 0:
             messages.append({"address": self.fee_wallet,
                              "amount": str(fee), "role": "fee"})
+
+        if cap is not None:
+            total = sum(int(m["amount"]) for m in messages)
+            if total > cap:
+                failed = self.store.update(
+                    order["id"], status="failed",
+                    error="PRICE_EXCEEDS_MAX_COST")
+                self._notify(failed)
+                raise ServiceError(
+                    "PRICE_EXCEEDS_MAX_COST",
+                    f"prepared total {total} exceeds max_cost {max_cost}")
         payment = {
             "valid_until": int(time.time()) + PAYMENT_TTL_S,
             "network": "-239",
@@ -135,7 +206,9 @@ class FragmentService:
             raise ServiceError("ORDER_NOT_PAYABLE", order["status"])
         payment = json.loads(order["payment_json"])
         if payment["valid_until"] < time.time():
-            self.store.update(order_id, status="failed", error="ORDER_EXPIRED")
+            failed = self.store.update(order_id, status="failed",
+                                       error="ORDER_EXPIRED")
+            self._notify(failed)
             raise ServiceError("ORDER_EXPIRED", order_id)
         try:
             base64.b64decode(boc_b64, validate=True)
@@ -153,12 +226,61 @@ class FragmentService:
                            boc_b64, link)
         except FragmentError as e:
             if e.code == "TON_TRANSACTION_CONFIRMATION_UNCERTAIN":
-                self.store.update(order_id, status="ambiguous",
-                                  error=e.code)
-                return self.store.get(order_id)
-            self.store.update(order_id, status="failed", error=e.code)
+                amb = self.store.update(order_id, status="ambiguous",
+                                        error=e.code)
+                self._notify(amb)
+                return amb
+            failed = self.store.update(order_id, status="failed",
+                                       error=e.code)
+            self._notify(failed)
             raise ServiceError(e.code, e.message)
-        return self.store.mark_success(order_id)
+        done = self.store.mark_success(order_id)
+        self._notify(done)
+        return done
+
+    # ---------- wallet ----------
+    def wallet_balance(self, account):
+        """On-chain balance of the session's own wallet.
+
+        Fragment is non-custodial and its web API exposes no balance or
+        history method (checked against every public client), so the
+        balance is read from the TON blockchain via tonapi for the
+        wallet address bound to the caller's session."""
+        address = (account or {}).get("address")
+        if not address:
+            raise ServiceError("INVALID_ACCOUNT", "account.address required")
+        quoted = urllib.parse.quote(address, safe="")
+        try:
+            info = self._tonapi_get(f"/blockchain/accounts/{quoted}")
+            jettons = self._tonapi_get(f"/accounts/{quoted}/jettons")
+        except FragmentError:
+            raise
+        except Exception as e:
+            raise FragmentError("WALLET_LOOKUP_FAILED", str(e)[:200])
+        ton_nano = int(info.get("balance") or 0)
+        usdt_raw = 0
+        for j in jettons.get("balances") or []:
+            if (j.get("jetton") or {}).get("address") == USDT_MASTER:
+                usdt_raw = int(j.get("balance") or 0)
+                break
+        return {
+            "address": address,
+            "ton_balance_nano": ton_nano,
+            "ton_balance": str(Decimal(ton_nano) / Decimal(10 ** 9)),
+            "usdt_balance_raw": usdt_raw,
+            "usdt_balance": str(Decimal(usdt_raw) / Decimal(10 ** 6)),
+            "source": "on-chain via tonapi (Fragment holds no balance)",
+        }
+
+    @staticmethod
+    def _tonapi_get(path):
+        req = urllib.request.Request(TONAPI_BASE + path,
+                                     headers={"Accept": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                return json.loads(resp.read())
+        except Exception as e:
+            raise FragmentError("WALLET_LOOKUP_FAILED", str(e)[:200])
 
     @staticmethod
     def _broadcast(boc_b64):

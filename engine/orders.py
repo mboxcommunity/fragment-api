@@ -35,6 +35,18 @@ CREATE TABLE IF NOT EXISTS orders (
     boc           TEXT,                     -- signed external message (audit)
     fee_amount    INTEGER DEFAULT 0,        -- smallest unit, paid in-tx
     cost_amount   INTEGER DEFAULT 0,
+    callback_url  TEXT,                     -- webhook for terminal status
+    error         TEXT,
+    created_at    REAL NOT NULL,
+    updated_at    REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS queue_jobs (
+    id            TEXT PRIMARY KEY,
+    customer_id   TEXT NOT NULL,
+    status        TEXT NOT NULL DEFAULT 'queued',  -- queued|processing|completed|failed
+    items_json    TEXT NOT NULL,            -- buy intents, in order
+    results_json  TEXT,                     -- per-item outcomes, in order
+    callback_url  TEXT,                     -- webhook for job completion
     error         TEXT,
     created_at    REAL NOT NULL,
     updated_at    REAL NOT NULL
@@ -65,11 +77,17 @@ class OrderStore:
         self.db.row_factory = sqlite3.Row
         with self._lock:
             self.db.executescript(_SCHEMA)
+            # Migration for DBs created before callback_url existed.
+            cols = [r[1] for r in self.db.execute(
+                "PRAGMA table_info(orders)").fetchall()]
+            if "callback_url" not in cols:
+                self.db.execute(
+                    "ALTER TABLE orders ADD COLUMN callback_url TEXT")
             self.db.commit()
 
     def create(self, customer_id, product, username, currency,
                payment_method, amount=None, months=None,
-               idempotency_key=None):
+               idempotency_key=None, callback_url=None):
         with self._lock:
             if idempotency_key:
                 row = self.db.execute(
@@ -82,12 +100,53 @@ class OrderStore:
             self.db.execute(
                 "INSERT INTO orders (id, idempotency_key, customer_id,"
                 " product, amount, months, username, currency,"
-                " payment_method, status, created_at, updated_at)"
-                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                " payment_method, status, callback_url, created_at,"
+                " updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (oid, idempotency_key, customer_id, product, amount, months,
-                 username, currency, payment_method, "created", now, now))
+                 username, currency, payment_method, "created",
+                 callback_url, now, now))
             self.db.commit()
             return self._get_locked(oid), True
+
+    # ---------- queue jobs ----------
+    def create_job(self, customer_id, items, callback_url=None):
+        with self._lock:
+            jid = "que_" + uuid.uuid4().hex[:20]
+            now = time.time()
+            self.db.execute(
+                "INSERT INTO queue_jobs (id, customer_id, status,"
+                " items_json, callback_url, created_at, updated_at)"
+                " VALUES (?,?,?,?,?,?,?)",
+                (jid, customer_id, "queued", json.dumps(items),
+                 callback_url, now, now))
+            self.db.commit()
+            return self._get_job_locked(jid)
+
+    def _get_job_locked(self, jid):
+        row = self.db.execute("SELECT * FROM queue_jobs WHERE id=?",
+                              (jid,)).fetchone()
+        return dict(row) if row else None
+
+    def get_job(self, jid):
+        with self._lock:
+            return self._get_job_locked(jid)
+
+    def update_job(self, jid, **fields):
+        with self._lock:
+            fields["updated_at"] = time.time()
+            cols = ", ".join(f"{k}=?" for k in fields)
+            self.db.execute(f"UPDATE queue_jobs SET {cols} WHERE id=?",
+                            (*fields.values(), jid))
+            self.db.commit()
+            return self._get_job_locked(jid)
+
+    def next_queued_job(self):
+        """Oldest queued job (FIFO), or None."""
+        with self._lock:
+            row = self.db.execute(
+                "SELECT * FROM queue_jobs WHERE status='queued'"
+                " ORDER BY created_at ASC LIMIT 1").fetchone()
+            return dict(row) if row else None
 
     def _get_locked(self, oid):
         row = self.db.execute("SELECT * FROM orders WHERE id=?",

@@ -145,7 +145,7 @@
       <p class="lead">The purchase path separates preparation from signing, so the only component that ever touches your seed is your own SDK.</p>
     </div>
     <div class="steps">
-      <div class="card step"><span class="num">01</span><h3>Read public state</h3><p>Fetch health and commission rates immediately before creating an order. No key needed for public reads.</p></div>
+      <div class="card step"><span class="num">01</span><h3>Read public state</h3><p>Fetch health and commission rates immediately before creating an order. No API key needed anywhere — open a session with your Fragment cookies when you are ready to buy.</p></div>
       <div class="card step"><span class="num">02</span><h3>Create &amp; verify</h3><p>The API creates the order on Fragment and returns the prepared payment. Your SDK checks it against your request: pinned addresses, fee cap, spend limits, short expiry.</p></div>
       <div class="card step"><span class="num">03</span><h3>Sign locally, resolve by id</h3><p>Your SDK signs on your server and submits. Follow the order id to a final state — never retry blindly after a payment may have been signed.</p></div>
     </div>

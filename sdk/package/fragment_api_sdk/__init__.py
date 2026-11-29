@@ -9,9 +9,13 @@ Signing/derivation run through the bundled Node helper (ton_helper.mjs,
 nothing is signed until the caller sets per-order limits.
 
 Usage:
-    api = FragmentAPI(api_key="mfrag_…", cookies={...}, seed="24 words…",
+    api = FragmentAPI(cookies={...}, seed="24 words…",
                       max_ton_per_order=5_000_000_000)
     order = api.buy_stars("@durov", 100)      # verified + signed locally
+
+No API key is needed — sessions are keyless by default (your Fragment
+cookies are the credential). An admin-issued api_key may still be
+passed; it is optional.
 """
 
 import json
@@ -64,12 +68,16 @@ def _tonapi_seqno(address_friendly):
 
 
 class FragmentAPI:
-    def __init__(self, api_key, cookies, seed, wallet_type="v4r2",
+    def __init__(self, api_key=None, cookies=None, seed=None,
+                 wallet_type="v4r2",
                  base=DEFAULT_BASE, max_ton_per_order=None,
                  max_usdt_per_order=None, max_fee_percent=1.0):
         if max_ton_per_order is None and max_usdt_per_order is None:
             raise SDKError("LIMITS_REQUIRED",
                            "set max_ton_per_order / max_usdt_per_order")
+        if not cookies or not seed:
+            raise SDKError("VALIDATION_ERROR",
+                           "cookies and seed are required")
         self.base = base.rstrip("/")
         self.api_key = api_key
         self.cookies = cookies
@@ -111,9 +119,10 @@ class FragmentAPI:
             raise SDKError("NETWORK_ERROR", str(e)[:200])
 
     def _open_session(self):
-        out = self._call("POST", "/api/v1/session", {
-            "api_key": self.api_key, "cookies": self.cookies,
-            "account": self.account})
+        body = {"cookies": self.cookies, "account": self.account}
+        if self.api_key:  # optional — sessions are keyless by default
+            body["api_key"] = self.api_key
+        out = self._call("POST", "/api/v1/session", body)
         if not out.get("success"):
             err = out.get("error") or {}
             raise SDKError(err.get("error_code", "AUTH_FAILED"),
@@ -122,29 +131,60 @@ class FragmentAPI:
 
     # ---------- public ----------
     def buy_stars(self, username, amount, currency="TON",
-                  idempotency_key=None):
+                  idempotency_key=None, max_cost=None, callback_url=None):
         return self._buy("stars", username, currency,
                          amount=int(amount), months=None,
-                         idempotency_key=idempotency_key)
+                         idempotency_key=idempotency_key,
+                         max_cost=max_cost, callback_url=callback_url)
 
     def buy_premium(self, username, months, currency="TON",
-                    idempotency_key=None):
+                    idempotency_key=None, max_cost=None,
+                    callback_url=None):
         return self._buy("premium", username, currency,
                          amount=None, months=int(months),
-                         idempotency_key=idempotency_key)
+                         idempotency_key=idempotency_key,
+                         max_cost=max_cost, callback_url=callback_url)
 
     def get_order(self, order_id):
         out = self._call("GET", f"/api/v1/orders/{order_id}", auth=True)
         return out.get("order")
 
+    def wallet_balance(self):
+        """On-chain TON + USDT balance of your session wallet."""
+        out = self._call("GET", "/api/v1/wallet/balance", auth=True)
+        return out.get("wallet")
+
+    def create_queue(self, items, callback_url=None):
+        """Queue several buy intents for sequential preparation.
+
+        items: [{"product": "stars"|"premium", "username": …,
+                 "amount"|"months": …, "currency": …, "max_cost": …,
+                 "callback_url": …}, …]
+        Returns the job; poll get_queue() — each prepared order still
+        needs signing + submission (see sign_prepared / the buy flow).
+        """
+        out = self._call("POST", "/api/v1/queue",
+                         {"items": items, "callback_url": callback_url},
+                         auth=True)
+        if not out.get("success"):
+            err = out.get("error") or {}
+            raise SDKError(err.get("error_code", "QUEUE_FAILED"),
+                           err.get("message", ""))
+        return out.get("queue")
+
+    def get_queue(self, job_id):
+        out = self._call("GET", f"/api/v1/queue/{job_id}", auth=True)
+        return out.get("queue")
+
     # ---------- flow ----------
     def _buy(self, product, username, currency, amount, months,
-             idempotency_key):
+             idempotency_key, max_cost=None, callback_url=None):
         path = "/api/v1/premium/buy" if product == "premium" \
             else "/api/v1/stars/buy"
         out = self._call("POST", path, {
             "username": username, "currency": currency, "amount": amount,
-            "months": months, "idempotency_key": idempotency_key},
+            "months": months, "idempotency_key": idempotency_key,
+            "max_cost": max_cost, "callback_url": callback_url},
             auth=True)
         if not out.get("success"):
             err = out.get("error") or {}
