@@ -30,7 +30,7 @@ TONAPI_SEND = "https://tonapi.io/v2/blockchain/message"
 
 # Our fee wallet (friendly form). Configurable at deploy; the SDK pins
 # this address in its own release — a server can never rename it.
-FEE_WALLET = "UQ_PLACEHOLDER_SET_AT_DEPLOY"  # set the production fee wallet at deploy time
+FEE_WALLET = "UQC3YLJkrL4hWykTbLNfR0oGjDm95f2wBhmllW5GdItX7fTA"  # owner's Fragment wallet (his choice, 2026-11-29)
 
 PAYMENT_TTL_S = 600  # prepared-payment validity we advertise to the SDK
 

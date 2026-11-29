@@ -29,9 +29,9 @@ HELPER = os.path.join(os.path.dirname(__file__), "..", "engine",
                       "ton_helper.mjs")
 
 # Our service fee wallet, pinned in the SDK (a server can never rename
-# it). PLACEHOLDER — set to the production fee wallet at release.
+# it): the operator's Fragment wallet.
 PINNED_SERVICE_WALLETS = {
-    "UQ_PLACEHOLDER_SET_AT_DEPLOY",
+    "UQC3YLJkrL4hWykTbLNfR0oGjDm95f2wBhmllW5GdItX7fTA",
 }
 
 
