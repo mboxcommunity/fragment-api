@@ -13,7 +13,8 @@ Hosts the local-signing Fragment API designed in ../SPEC.md:
   GET  /api/v1/orders/{id}
   GET  /api/v1/orders
   GET  /api/v1/wallet/balance         session wallet's on-chain balance
-  GET  /api/v1/wallet/transactions    501 — Fragment exposes no history API
+  GET  /api/v1/wallet/transactions    session wallet's on-chain history
+                                      via tonapi (?limit=, default 20)
   POST /api/v1/queue                  {items: [buy intents]} -> job
   GET  /api/v1/queue/{id}             job status + per-item results
 
@@ -30,6 +31,7 @@ import re
 import sys
 import threading
 import time
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "engine"))
@@ -212,15 +214,20 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(401, err("UNAUTHORIZED"))
                 return self._send(200, ok(
                     wallet=SERVICE.wallet_balance(s["account"])))
-            if self.path == "/api/v1/wallet/transactions":
+            if self.path.split("?", 1)[0] == "/api/v1/wallet/transactions":
                 s = self._session()
                 if not s:
                     return self._send(401, err("UNAUTHORIZED"))
-                return self._send(501, err(
-                    "WALLET_TRANSACTIONS_UNAVAILABLE",
-                    "Fragment exposes no transaction-history API; "
-                    "purchases made through this service are listed "
-                    "at GET /api/v1/orders"))
+                qs = urllib.parse.parse_qs(
+                    urllib.parse.urlsplit(self.path).query)
+                try:
+                    limit = int((qs.get("limit") or ["20"])[0])
+                except ValueError:
+                    return self._send(400, err(
+                        "VALIDATION_ERROR", "limit must be an integer"))
+                return self._send(200, ok(
+                    wallet=SERVICE.wallet_transactions(s["account"],
+                                                       limit)))
             m = re.fullmatch(r"/api/v1/queue/([A-Za-z0-9_]+)", self.path)
             if m:
                 s = self._session()

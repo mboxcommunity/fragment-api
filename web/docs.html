@@ -71,7 +71,7 @@
     <tr><td><span class="method">GET</span> <code>/api/v1/orders/{id}</code></td><td>One order's status.</td></tr>
     <tr><td><span class="method">GET</span> <code>/api/v1/orders</code></td><td>Your recent orders.</td></tr>
     <tr><td><span class="method">GET</span> <code>/api/v1/wallet/balance</code></td><td>Your session wallet's on-chain TON + USDT balance.</td></tr>
-    <tr><td><span class="method">GET</span> <code>/api/v1/wallet/transactions</code></td><td>Not available — see Wallet below.</td></tr>
+    <tr><td><span class="method">GET</span> <code>/api/v1/wallet/transactions</code></td><td>Your session wallet's on-chain transfer history (TON + jettons), read via tonapi. Optional <code>?limit=</code> (default 20, max 100).</td></tr>
     <tr><td><span class="method">POST</span> <code>/api/v1/queue</code></td><td>Queue up to 20 buy intents for sequential preparation.</td></tr>
     <tr><td><span class="method">GET</span> <code>/api/v1/queue/{id}</code></td><td>Queue job status + per-item results.</td></tr>
   </table>
@@ -99,7 +99,17 @@
   <pre>→ {"success": true, "wallet": {"address": "0:…", "ton_balance": "2.5",
      "ton_balance_nano": 2500000000, "usdt_balance": "1.234567",
      "usdt_balance_raw": 1234567, "source": "on-chain via tonapi …"}}</pre>
-  <p><code>GET /api/v1/wallet/transactions</code> returns <code>501 WALLET_TRANSACTIONS_UNAVAILABLE</code>: Fragment exposes no transaction-history API. Purchases made through this service are listed under <code>GET /api/v1/orders</code>.</p>
+  <p><code>GET /api/v1/wallet/transactions</code> returns your session wallet's recent transfers. Fragment exposes no transaction-history API either, so — like the balance — the history is read from the TON blockchain via tonapi for your session's wallet address (<code>source</code> says so in every response). It is your wallet's full on-chain history, not only purchases made here; purchases made through this service are also listed under <code>GET /api/v1/orders</code>.</p>
+  <p>Each entry is one transfer: <code>timestamp</code>, <code>lt</code> and <code>hash</code> (the tonapi event id), <code>direction</code> (<code>in</code> / <code>out</code>), <code>counterparty</code>, and the amount — <code>ton_amount</code> / <code>ton_amount_nano</code> for TON, <code>usdt_amount</code> / <code>usdt_amount_raw</code> for USDT, or a <code>jetton</code> object with <code>jetton_amount</code> for other jettons. Transfers whose counterparty is one of Fragment's pinned receiving addresses are labelled <code>"fragment": true</code> with <code>"kind": "fragment_payment"</code>; all other transfers are returned unlabelled. Optional query parameter: <code>?limit=</code> — recent events to read, default 20, maximum 100.</p>
+  <pre>GET /api/v1/wallet/transactions?limit=20   Authorization: Bearer &lt;session_token&gt;
+→ {"success": true, "wallet": {"address": "0:…", "count": 1,
+     "transactions": [{"timestamp": 1794577459, "lt": 116405308000008,
+        "hash": "770d68da…", "direction": "out",
+        "counterparty": "0:8524…", "ton_amount": null,
+        "usdt_amount": "0.75", "usdt_amount_raw": 750000,
+        "comment": "50 Telegram Stars …",
+        "fragment": true, "kind": "fragment_payment"}],
+     "source": "tonapi (on-chain wallet history)"}}</pre>
 
   <h3>Queue</h3>
   <p>Prepare several orders in one call. Items are prepared <b>sequentially, in order</b>, by a background worker; signing and submission still happen per order in your SDK.</p>
@@ -174,8 +184,7 @@ print(api.get_order(order["id"]))</pre>
     <tr><td><code>PRICE_EXCEEDS_MAX_COST</code></td><td>The prepared payment total exceeded your <code>max_cost</code> cap; nothing was signed or paid.</td></tr>
     <tr><td><code>QUEUE_NOT_FOUND</code></td><td>No such queue job for your account.</td></tr>
     <tr><td><code>SESSION_LOST</code></td><td>A queue job's session expired before processing — open a new session and re-queue.</td></tr>
-    <tr><td><code>WALLET_LOOKUP_FAILED</code></td><td>The on-chain balance lookup failed temporarily — retry.</td></tr>
-    <tr><td><code>WALLET_TRANSACTIONS_UNAVAILABLE</code></td><td>Fragment exposes no transaction-history API (HTTP 501). Use <code>GET /api/v1/orders</code> for purchases made here.</td></tr>
+    <tr><td><code>WALLET_LOOKUP_FAILED</code></td><td>The on-chain wallet lookup (balance or history) failed temporarily — retry.</td></tr>
     <tr><td><code>UNAUTHORIZED</code></td><td>Missing or expired session token.</td></tr>
     <tr><td><code>INVALID_FRAGMENT_COOKIES</code></td><td>Your Fragment session is invalid or expired — log in to Fragment again.</td></tr>
     <tr><td><code>VALIDATION_ERROR</code></td><td>A required field is missing or invalid.</td></tr>

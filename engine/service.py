@@ -58,6 +58,94 @@ FEE_WALLET = "UQC3YLJkrL4hWykTbLNfR0oGjDm95f2wBhmllW5GdItX7fTA"  # owner's Fragm
 PAYMENT_TTL_S = 600  # prepared-payment validity we advertise to the SDK
 
 
+def _address_hex(address):
+    """Normalize a TON address (raw '0:…' or friendly base64 form) to
+    its lowercase 32-byte hash hex, for comparisons. None if the value
+    cannot be parsed as an address."""
+    if not address or not isinstance(address, str):
+        return None
+    if ":" in address:
+        part = address.split(":", 1)[1].strip().lower()
+        return part if len(part) == 64 else None
+    try:
+        raw = base64.urlsafe_b64decode(address + "=" * (-len(address) % 4))
+    except Exception:
+        return None
+    if len(raw) != 36:  # tag + workchain + 32-byte hash + CRC16
+        return None
+    return raw[2:34].hex()
+
+
+# Fragment's pinned receiving addresses (engine/verify.py), in hash-hex
+# form for comparison against tonapi's raw-form addresses.
+PINNED_FRAGMENT_HEX = {h for h in (_address_hex(a) for a in
+                                   verify_mod.PINNED_FRAGMENT_ADDRESSES)
+                       if h}
+USDT_MASTER_HEX = _address_hex(USDT_MASTER)
+
+
+def _transfer_entry(action, event, own_hex):
+    """Flatten one tonapi transfer action into a history entry.
+
+    Returns None for non-transfer actions and for transfers that do
+    not involve the session wallet. Labelling is strict: only a
+    counterparty matching one of Fragment's pinned addresses earns
+    the fragment label — nothing else is inferred."""
+    if action.get("status") not in (None, "ok"):
+        return None
+    atype = action.get("type")
+    if atype not in ("TonTransfer", "JettonTransfer"):
+        return None
+    body = action.get(atype) or {}
+    sender = _address_hex((body.get("sender") or {}).get("address"))
+    recipient = _address_hex((body.get("recipient") or {}).get("address"))
+    if not sender or not recipient or own_hex is None:
+        return None
+    if sender == own_hex:
+        direction, counterparty = "out", recipient
+    elif recipient == own_hex:
+        direction, counterparty = "in", sender
+    else:
+        return None
+    entry = {
+        "timestamp": event.get("timestamp"),
+        "lt": event.get("lt"),
+        "hash": event.get("event_id"),
+        "direction": direction,
+        "counterparty": "0:" + counterparty,
+        "ton_amount_nano": None,
+        "ton_amount": None,
+        "usdt_amount_raw": None,
+        "usdt_amount": None,
+    }
+    if atype == "TonTransfer":
+        nano = int(body.get("amount") or 0)
+        entry["ton_amount_nano"] = nano
+        entry["ton_amount"] = str(Decimal(nano) / Decimal(10 ** 9))
+    else:
+        jetton = body.get("jetton") or {}
+        raw_amount = int(body.get("amount") or 0)
+        if _address_hex(jetton.get("address")) == USDT_MASTER_HEX:
+            entry["usdt_amount_raw"] = raw_amount
+            entry["usdt_amount"] = str(
+                Decimal(raw_amount) / Decimal(10 ** 6))
+        else:
+            decimals = int(jetton.get("decimals") or 0)
+            entry["jetton"] = {"address": jetton.get("address"),
+                               "symbol": jetton.get("symbol"),
+                               "decimals": decimals}
+            entry["jetton_amount_raw"] = raw_amount
+            entry["jetton_amount"] = str(
+                Decimal(raw_amount) / Decimal(10 ** decimals)) \
+                if decimals else str(raw_amount)
+    if body.get("comment"):
+        entry["comment"] = body["comment"]
+    if counterparty in PINNED_FRAGMENT_HEX:
+        entry["fragment"] = True
+        entry["kind"] = "fragment_payment"
+    return entry
+
+
 class ServiceError(Exception):
     def __init__(self, code, message=""):
         super().__init__(f"{code}: {message}")
@@ -270,6 +358,42 @@ class FragmentService:
             "usdt_balance_raw": usdt_raw,
             "usdt_balance": str(Decimal(usdt_raw) / Decimal(10 ** 6)),
             "source": "on-chain via tonapi (Fragment holds no balance)",
+        }
+
+    def wallet_transactions(self, account, limit=20):
+        """On-chain transfer history of the session's own wallet.
+
+        Fragment exposes no history API, so — like the balance — the
+        history is read from the TON blockchain via tonapi for the
+        wallet address bound to the caller's session: recent account
+        events, flattened to their TON / jetton transfer actions.
+        Transfers whose counterparty is one of Fragment's pinned
+        receiving addresses (engine/verify.py) are labelled as
+        Fragment payments; nothing else is inferred."""
+        address = (account or {}).get("address")
+        if not address:
+            raise ServiceError("INVALID_ACCOUNT", "account.address required")
+        limit = max(1, min(int(limit), 100))
+        quoted = urllib.parse.quote(address, safe="")
+        try:
+            data = self._tonapi_get(
+                f"/accounts/{quoted}/events?limit={limit}")
+        except FragmentError:
+            raise
+        except Exception as e:
+            raise FragmentError("WALLET_LOOKUP_FAILED", str(e)[:200])
+        own_hex = _address_hex(address)
+        entries = []
+        for event in data.get("events") or []:
+            for action in event.get("actions") or []:
+                entry = _transfer_entry(action, event, own_hex)
+                if entry:
+                    entries.append(entry)
+        return {
+            "address": address,
+            "transactions": entries,
+            "count": len(entries),
+            "source": "tonapi (on-chain wallet history)",
         }
 
     @staticmethod

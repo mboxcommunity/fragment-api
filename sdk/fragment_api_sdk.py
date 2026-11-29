@@ -149,6 +149,21 @@ class FragmentAPI:
         out = self._call("GET", "/api/v1/wallet/balance", auth=True)
         return out.get("wallet")
 
+    def wallet_transactions(self, limit=20):
+        """On-chain transfer history of your session wallet (tonapi).
+
+        Fragment exposes no history API, so the history is read from
+        the blockchain for your wallet's address. Returns the wallet
+        object: {address, transactions: [{timestamp, lt, hash,
+        direction, counterparty, ton_amount / usdt_amount (+ raw
+        forms), …}], count, source}. Transfers to or from Fragment's
+        pinned addresses carry "fragment": true and
+        "kind": "fragment_payment". limit: 1–100 recent events."""
+        out = self._call(
+            "GET", f"/api/v1/wallet/transactions?limit={int(limit)}",
+            auth=True)
+        return out.get("wallet")
+
     def create_queue(self, items, callback_url=None):
         """Queue several buy intents for sequential preparation.
 
