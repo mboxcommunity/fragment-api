@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Docs — Fragment API</title>
+<meta name="description" content="Fragment API documentation: authentication, endpoints, errors, and the local-signing Python SDK.">
+<style>
+  :root{--bg:#0d1117;--panel:#161b22;--line:#2a3138;--text:#e8edf2;--muted:#9aa7b1;--accent:#2ec4b6}
+  *{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  .wrap{max-width:920px;margin:0 auto;padding:0 20px}
+  header{padding:28px 0 4px;display:flex;justify-content:space-between;align-items:center}
+  .logo{font-weight:800;font-size:20px} .logo span{color:var(--accent)}
+  nav a{color:var(--muted);text-decoration:none;margin-left:18px;font-size:15px}
+  nav a:hover{color:var(--accent)}
+  h1{font-size:32px;margin:26px 0 6px} h2{font-size:23px;margin:38px 0 10px;padding-top:26px;border-top:1px solid var(--line)}
+  h3{margin:22px 0 6px;font-size:17px}
+  p,li{color:var(--muted)} b,strong{color:var(--text)}
+  code,pre{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+  code{color:var(--accent);font-size:.92em}
+  pre{background:#0a0e13;border:1px solid var(--line);border-radius:10px;padding:16px;overflow:auto;font-size:13.5px;color:#c9e7e2}
+  table{width:100%;border-collapse:collapse;font-size:14.5px;margin:10px 0}
+  th,td{border-bottom:1px solid var(--line);padding:9px 8px;text-align:left;vertical-align:top}
+  th{color:var(--text)} td{color:var(--muted)} td code{white-space:nowrap}
+  .method{display:inline-block;min-width:52px;font-weight:700;color:var(--accent)}
+  footer{padding:36px 0 48px;color:var(--muted);font-size:14px;border-top:1px solid var(--line);margin-top:40px}
+  a{color:var(--accent)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo">Fragment <span>API</span></div>
+    <nav><a href="index.html">Home</a><a href="docs.html">Docs</a><a href="https://github.com/mboxcommunity/fragment-api">GitHub</a></nav>
+  </header>
+
+  <h1>Documentation</h1>
+  <p>Base URL: <code>https://fragment-api.mboxcommunity.org</code> · All responses use the envelope <code>{"success": true, …}</code> or <code>{"success": false, "error": {"error_code": "…", "message": "…"}}</code>.</p>
+
+  <h2>Authentication</h2>
+  <p>Purchases run under <b>your</b> Fragment account (KYC mode). You receive an API key (<code>mfrag_…</code>) when your account is approved. With it you open a session: your Fragment cookies (<code>stel_ssid</code>, <code>stel_dt</code>, <code>stel_token</code>) plus your TON account object (derived locally by the SDK — public parts only). Cookies are held in server memory only and never written to disk. <b>No endpoint accepts a wallet seed.</b></p>
+  <pre>POST /api/v1/session
+{"api_key": "mfrag_…", "cookies": {"stel_ssid": "…", "stel_dt": "…", "stel_token": "…"},
+ "account": {"address": "0:…", "chain": "-239", "walletStateInit": "…", "publicKey": "…"}}
+
+→ {"success": true, "session_token": "…", "customer_id": "…"}</pre>
+  <p>Send the session token as <code>Authorization: Bearer &lt;session_token&gt;</code> on every other call. Sessions last 24 hours.</p>
+
+  <h2>Endpoints</h2>
+  <table>
+    <tr><th>Endpoint</th><th>Purpose</th></tr>
+    <tr><td><span class="method">GET</span> <code>/health</code></td><td>Availability check.</td></tr>
+    <tr><td><span class="method">GET</span> <code>/api/v1/prices</code></td><td>Current Stars prices (TON).</td></tr>
+    <tr><td><span class="method">GET</span> <code>/api/v1/commission/rates</code></td><td>Current fee rates.</td></tr>
+    <tr><td><span class="method">POST</span> <code>/api/v1/session</code></td><td>Open a session (see above).</td></tr>
+    <tr><td><span class="method">POST</span> <code>/api/v1/stars/buy</code></td><td>Create a Stars order → prepared payment.</td></tr>
+    <tr><td><span class="method">POST</span> <code>/api/v1/premium/buy</code></td><td>Create a Premium order (3 / 6 / 12 months) → prepared payment.</td></tr>
+    <tr><td><span class="method">POST</span> <code>/api/v1/premium/check-eligibility</code></td><td>Check whether a recipient can receive Premium.</td></tr>
+    <tr><td><span class="method">POST</span> <code>/api/v1/orders/{id}/submit</code></td><td>Submit your locally-signed transaction (base64 BoC).</td></tr>
+    <tr><td><span class="method">GET</span> <code>/api/v1/orders/{id}</code></td><td>One order's status.</td></tr>
+    <tr><td><span class="method">GET</span> <code>/api/v1/orders</code></td><td>Your recent orders.</td></tr>
+  </table>
+
+  <h3>Create an order</h3>
+  <pre>POST /api/v1/stars/buy        Authorization: Bearer &lt;session_token&gt;
+{"username": "@durov", "amount": 100, "currency": "TON",
+ "idempotency_key": "your-unique-key"}
+
+→ {"success": true,
+   "order": {"id": "ord_…", "status": "prepared", …},
+   "payment": {"valid_until": 1730000000, "network": "-239",
+               "from": "&lt;your wallet&gt;",
+               "messages": [{"address": "…", "amount": "…", "payload": "…", "role": "fragment"},
+                            {"address": "…", "amount": "…", "role": "fee"}]}}</pre>
+  <p>Premium is the same shape with <code>"months": 3 | 6 | 12</code> instead of <code>amount</code>. Stars: minimum 50, maximum 10,000,000 per order. Currencies: <code>TON</code> and <code>USDT</code> (USDT on TON).</p>
+
+  <h3>Sign &amp; submit</h3>
+  <p>Verify the prepared payment (checklist below), sign it locally, then submit the signed transaction cell:</p>
+  <pre>POST /api/v1/orders/ord_…/submit
+{"boc": "&lt;base64 signed transaction&gt;"}
+
+→ {"success": true, "order": {"id": "ord_…", "status": "success", …}}</pre>
+  <p>Order statuses: <code>created → prepared → submitted → processing → success | failed</code>. If a submission's outcome is ever uncertain, the order is marked <code>ambiguous</code> — <b>reconcile it with <code>GET /api/v1/orders/{id}</code>; never pay twice.</b> Repeating a buy with the same <code>idempotency_key</code> returns the original order instead of creating a new one.</p>
+
+  <h2>The verification checklist</h2>
+  <p>Your SDK must refuse to sign unless <b>all</b> of these hold — any failure means the payment is treated as untrusted:</p>
+  <ol>
+    <li>The payment answers the exact order you requested (product, amount/months, currency).</li>
+    <li>It spends from your wallet only, in exactly the legs the product needs.</li>
+    <li>The Fragment leg goes only to a <b>pinned</b> Fragment address (pinned in the SDK release — never an address the server names at runtime).</li>
+    <li>USDT legs go only to your own locally-computed USDT wallet.</li>
+    <li>Fee legs go only to the pinned service fee wallet.</li>
+    <li>The fee is within your configured cap.</li>
+    <li>The total is within your per-order spend limits (setting limits is mandatory).</li>
+    <li>The signed message expires within 120 seconds, and can only be re-signed with the same seqno.</li>
+  </ol>
+
+  <h2>Python SDK</h2>
+  <p>Source: <a href="https://github.com/mboxcommunity/fragment-api">github.com/mboxcommunity/fragment-api</a> (<code>sdk/</code>). Requires Python 3.10+ and Node 18+ (for the bundled TON signing helper).</p>
+  <pre>from fragment_api_sdk import FragmentAPI
+
+api = FragmentAPI(api_key="mfrag_…",
+                  cookies={"stel_ssid": "…", "stel_dt": "…", "stel_token": "…"},
+                  seed="&lt;24 words — never leaves this machine&gt;",
+                  max_ton_per_order=5_000_000_000)   # mandatory
+
+order = api.buy_stars("@durov", 100)        # verify → sign locally → submit
+order = api.buy_premium("@durov", 12)
+print(api.get_order(order["id"]))</pre>
+
+  <h2>Fees</h2>
+  <p>The service fee is <b>0.01%</b> of the Fragment price. For TON orders it travels as its own leg inside your signed transaction, so every fee is verifiable on-chain. For USDT orders the fee is recorded in the order ledger and settled periodically. Your SDK enforces your own fee cap independently — a payment whose fee exceeds your cap is never signed.</p>
+
+  <h2>Errors</h2>
+  <table>
+    <tr><th>Code</th><th>Meaning</th></tr>
+    <tr><td><code>INVALID_API_KEY</code></td><td>Unknown or revoked API key.</td></tr>
+    <tr><td><code>UNAUTHORIZED</code></td><td>Missing or expired session token.</td></tr>
+    <tr><td><code>INVALID_FRAGMENT_COOKIES</code></td><td>Your Fragment session is invalid or expired — log in to Fragment again.</td></tr>
+    <tr><td><code>VALIDATION_ERROR</code></td><td>A required field is missing or invalid.</td></tr>
+    <tr><td><code>USER_NOT_FOUND</code></td><td>The recipient username does not resolve.</td></tr>
+    <tr><td><code>ORDER_NOT_FOUND</code></td><td>No such order for your account.</td></tr>
+    <tr><td><code>ORDER_NOT_PREPARED</code></td><td>The order is not waiting for a signed transaction.</td></tr>
+    <tr><td><code>TRANSFER_AMBIGUOUS</code></td><td>The payment may already be on its way — check the order status; do not re-pay.</td></tr>
+    <tr><td><code>FRAGMENT_ERROR</code></td><td>Fragment rejected the request (details in the message).</td></tr>
+  </table>
+
+  <footer>Fragment API by MBOX Community. Independent service — not affiliated with Telegram or Fragment.</footer>
+</div>
+</body>
+</html>

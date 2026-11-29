@@ -11,6 +11,9 @@
   .wrap{max-width:920px;margin:0 auto;padding:0 20px}
   header{padding:56px 0 8px} .logo{font-weight:800;font-size:20px;letter-spacing:.2px}
   .logo span{color:var(--accent)}
+  .topnav{display:flex;justify-content:space-between;align-items:center;padding-top:26px}
+  .topnav nav a{color:var(--muted);text-decoration:none;margin-left:18px;font-size:15px}
+  .topnav nav a:hover{color:var(--accent)}
   h1{font-size:40px;line-height:1.15;margin:18px 0 12px}
   h1 .hl{color:var(--accent)}
   .sub{color:var(--muted);font-size:18px;max-width:640px}
@@ -35,8 +38,11 @@
 </head>
 <body>
 <div class="wrap">
-  <header>
+  <div class="topnav">
     <div class="logo">Fragment <span>API</span></div>
+    <nav><a href="index.html">Home</a><a href="docs.html">Docs</a><a href="https://github.com/mboxcommunity/fragment-api">GitHub</a></nav>
+  </div>
+  <header>
     <h1>Buy Telegram Stars &amp; Premium.<br><span class="hl">Your seed never leaves your server.</span></h1>
     <p class="sub">An independent Fragment purchasing API with <b>local signing</b>. Our server prepares the payment — your SDK checks it and signs it on your machine. We never see, receive, or store your wallet seed.</p>
     <div class="badges">
@@ -65,7 +71,7 @@
 
   <section>
     <h2>Quick start</h2>
-    <pre>pip install fragment-api-sdk   # coming soon
+    <pre># SDK source: github.com/mboxcommunity/fragment-api (sdk/)
 
 from fragment_api_sdk import FragmentAPI
 
@@ -90,7 +96,7 @@ print(order.status)   # success</pre>
       <tr><td>POST</td><td><code>/api/v1/orders/{id}/submit</code></td><td>Submit your locally-signed transaction</td></tr>
       <tr><td>GET</td><td><code>/api/v1/orders/{id}</code></td><td>Order status — reconcile by id, never re-pay blindly</td></tr>
     </table>
-    <p>API base: <code>https://fragment-api.mboxcommunity.org</code></p>
+    <p>API base: <code>https://fragment-api.mboxcommunity.org</code> · Full reference: <a href="docs.html">Documentation</a></p>
   </section>
 
   <section>
