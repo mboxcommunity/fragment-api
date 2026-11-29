@@ -13,7 +13,7 @@ prepare → verify → sign → submit pipeline.
 
 - **API:** https://fragment-api.mboxcommunity.org
 - **Web / docs:** https://fragment.mboxcommunity.org
-- **Fee:** 0.01% (KYC mode).
+- **Fee:** 0.01% flat on every purchase service, successful transactions only — see `docs/fee-policy.md`.
 - **Mode:** KYC only. Purchases run under *your* Fragment account and
   *your* wallet. There is no no-KYC mode.
 
@@ -41,8 +41,8 @@ prepare → verify → sign → submit pipeline.
 |---|---|
 | `engine/` | Fragment internal-API client, order store, fee ledger, prepared-payment verification, TON helper, marketplace HTML parsers, TON cell toolkit |
 | `api/` | REST server (`/api/v1/*`) + API-key/session auth |
-| `sdk/` | Python SDK with local signing (0.2.2) |
-| `sdk/js/` | JavaScript/TypeScript SDK (`fragment-api-sdk`, 0.1.0) — same surface, TypeScript port of the checklist |
+| `sdk/` | Python SDK with local signing (`fragment-api-sdk`, 0.1.1) |
+| `sdk/js/` | JavaScript/TypeScript SDK (`fragment-api-sdk`, 0.1.1) — same surface, TypeScript port of the checklist |
 | `web/` | Landing + docs site |
 | `docs/` | Protocol research notes (from public sources) |
 
@@ -70,7 +70,11 @@ from fragment_api_sdk import FragmentAPI
 
 api = FragmentAPI(cookies={...}, seed="<24 words — stays on your server>",
                   max_ton_per_order=5_000_000_000)   # mandatory spend limit
-# No API key needed — cookies are the credential (api_key optional).
+# No API key needed — cookies are the credential. API keys are
+# retired (the server rejects them with API_KEYS_RETIRED). Access is
+# keyless-only, flood-guarded at 1,000 requests/hour per IP and per
+# customer; the only charge is the 0.01% per-transaction fee. Each
+# session returns a webhook_secret for verifying webhook deliveries.
 order = api.buy_stars("@durov", 100)
 print(order["status"])   # success
 

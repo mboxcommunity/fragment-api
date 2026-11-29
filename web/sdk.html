@@ -97,7 +97,7 @@ api = FragmentAPI(cookies={"stel_ssid": "…", "stel_dt": "…", "stel_token": "
 
 order = api.buy_stars("@durov", 100)        # verify → sign locally → submit
 print(order["status"])                      # success</pre>
-  <p>No API key is needed — your Fragment cookies are the credential. (An admin-issued <code>api_key</code> may still be passed optionally.)</p>
+  <p>No API key is needed — your Fragment cookies are the credential. API keys are retired; keyless access is the only mode.</p>
   <h3>Buy Premium</h3>
   <pre>order = api.buy_premium("@durov", 12)       # 3 | 6 | 12 months</pre>
   <h3>Marketplace, gifts, ads (Python)</h3>

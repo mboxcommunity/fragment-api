@@ -8,6 +8,17 @@ Fees: our Fragment API fee is 0.01%. In the
 local-signing design the fee travels as a leg inside the customer's own
 signed transaction, so the ledger is an accounting record + audit trail,
 not a debt: each successful order records fee_amount actually paid.
+
+Phase 4 additions:
+- audit_log: append-only record of every order/queue lifecycle event
+  (customer_id, session_id, event, order_id/job id, fee and cost
+  amounts, created_at). Written from the store's own transition
+  methods so no lifecycle change can slip past it.
+- usage_daily: per-customer daily request counters, bumped by the
+  API layer for every authenticated request (internal visibility).
+- Orders and queue jobs snapshot their session's webhook_secret at
+  creation, so terminal-status webhooks can be HMAC-signed even
+  after the (in-memory) session itself is gone.
 """
 
 import json
@@ -17,6 +28,11 @@ import time
 import uuid
 
 FEE_PERCENT = 0.01  # our service fee (owner 2026-11-29)
+
+# Terminal order statuses: once reached, an order's status NEVER
+# changes again (idempotency guard — reconciling the same order twice
+# must not move it or double-count its fee).
+TERMINAL_STATUSES = ("success", "failed", "ambiguous")
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS orders (
@@ -59,6 +75,25 @@ CREATE TABLE IF NOT EXISTS fee_ledger (
     fee_amount  INTEGER NOT NULL,
     created_at  REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS audit_log (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    customer_id TEXT NOT NULL,
+    session_id  TEXT,
+    event       TEXT NOT NULL,            -- order.created, order.success, …
+    order_id    TEXT,                     -- order id or queue job id
+    fee_amount  INTEGER,                  -- smallest unit, when known
+    cost_amount INTEGER,
+    currency    TEXT,
+    detail      TEXT,                     -- status / error code, short
+    created_at  REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS usage_daily (
+    day         TEXT NOT NULL,            -- YYYY-MM-DD (UTC)
+    customer_id TEXT NOT NULL,
+    session_id  TEXT NOT NULL DEFAULT '',
+    requests    INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (day, customer_id, session_id)
+);
 """
 
 
@@ -88,11 +123,95 @@ class OrderStore:
             if "detail_json" not in cols:
                 self.db.execute(
                     "ALTER TABLE orders ADD COLUMN detail_json TEXT")
+            # Phase 4 migration: session attribution + webhook-secret
+            # snapshot on orders/jobs; session id on the fee ledger.
+            if "session_id" not in cols:
+                self.db.execute(
+                    "ALTER TABLE orders ADD COLUMN session_id TEXT")
+            if "webhook_secret" not in cols:
+                self.db.execute(
+                    "ALTER TABLE orders ADD COLUMN webhook_secret TEXT")
+            jcols = [r[1] for r in self.db.execute(
+                "PRAGMA table_info(queue_jobs)").fetchall()]
+            if "session_id" not in jcols:
+                self.db.execute(
+                    "ALTER TABLE queue_jobs ADD COLUMN session_id TEXT")
+            if "webhook_secret" not in jcols:
+                self.db.execute(
+                    "ALTER TABLE queue_jobs"
+                    " ADD COLUMN webhook_secret TEXT")
+            fcols = [r[1] for r in self.db.execute(
+                "PRAGMA table_info(fee_ledger)").fetchall()]
+            if "session_id" not in fcols:
+                self.db.execute(
+                    "ALTER TABLE fee_ledger ADD COLUMN session_id TEXT")
             self.db.commit()
+
+    # ---------- audit + usage metering ----------
+    def _audit_locked(self, customer_id, event, order_id=None,
+                      session_id=None, fee_amount=None, cost_amount=None,
+                      currency=None, detail=None):
+        self.db.execute(
+            "INSERT INTO audit_log (customer_id, session_id, event,"
+            " order_id, fee_amount, cost_amount, currency, detail,"
+            " created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+            (customer_id, session_id, event, order_id, fee_amount,
+             cost_amount, currency, detail, time.time()))
+
+    def audit(self, customer_id, event, **kw):
+        with self._lock:
+            self._audit_locked(customer_id, event, **kw)
+            self.db.commit()
+
+    def bump_usage(self, customer_id, session_id=None):
+        """One authenticated API request against today's counter."""
+        day = time.strftime("%Y-%m-%d", time.gmtime())
+        with self._lock:
+            self.db.execute(
+                "INSERT INTO usage_daily (day, customer_id, session_id,"
+                " requests) VALUES (?,?,?,1) ON CONFLICT(day, customer_id,"
+                " session_id) DO UPDATE SET requests=requests+1",
+                (day, customer_id, session_id or ""))
+            self.db.commit()
+
+    def usage_summary(self, customer_id):
+        """Requests (today + last 30 days), order counts by status and
+        total fees paid, for one customer. Internal/admin visibility —
+        there is no public usage endpoint."""
+        today = time.strftime("%Y-%m-%d", time.gmtime())
+        since = time.time() - 30 * 86400
+        with self._lock:
+            req_today = self.db.execute(
+                "SELECT COALESCE(SUM(requests),0) FROM usage_daily"
+                " WHERE customer_id=? AND day=?",
+                (customer_id, today)).fetchone()[0]
+            req_30d = self.db.execute(
+                "SELECT COALESCE(SUM(requests),0) FROM usage_daily"
+                " WHERE customer_id=? AND day>=?",
+                (customer_id,
+                 time.strftime("%Y-%m-%d", time.gmtime(since)))).fetchone()[0]
+            by_status = {}
+            for status, n in self.db.execute(
+                    "SELECT status, COUNT(*) FROM orders"
+                    " WHERE customer_id=? GROUP BY status",
+                    (customer_id,)).fetchall():
+                by_status[status] = n
+            fees = {}
+            for currency, total in self.db.execute(
+                    "SELECT currency, SUM(fee_amount) FROM fee_ledger"
+                    " WHERE customer_id=? GROUP BY currency",
+                    (customer_id,)).fetchall():
+                fees[currency] = total
+        return {"requests_today": int(req_today),
+                "requests_30d": int(req_30d),
+                "orders_by_status": by_status,
+                "orders_total": sum(by_status.values()),
+                "fees_paid": fees}
 
     def create(self, customer_id, product, username, currency,
                payment_method, amount=None, months=None,
-               idempotency_key=None, callback_url=None, detail=None):
+               idempotency_key=None, callback_url=None, detail=None,
+               session_id=None, webhook_secret=None):
         with self._lock:
             if idempotency_key:
                 row = self.db.execute(
@@ -106,27 +225,34 @@ class OrderStore:
                 "INSERT INTO orders (id, idempotency_key, customer_id,"
                 " product, amount, months, username, currency,"
                 " payment_method, status, callback_url, detail_json,"
-                " created_at, updated_at)"
-                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                " session_id, webhook_secret, created_at, updated_at)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (oid, idempotency_key, customer_id, product, amount, months,
                  username, currency, payment_method, "created",
                  callback_url,
                  json.dumps(detail) if detail is not None else None,
-                 now, now))
+                 session_id, webhook_secret, now, now))
+            self._audit_locked(customer_id, "order.created", order_id=oid,
+                               session_id=session_id, currency=currency,
+                               detail=product)
             self.db.commit()
             return self._get_locked(oid), True
 
     # ---------- queue jobs ----------
-    def create_job(self, customer_id, items, callback_url=None):
+    def create_job(self, customer_id, items, callback_url=None,
+                   session_id=None, webhook_secret=None):
         with self._lock:
             jid = "que_" + uuid.uuid4().hex[:20]
             now = time.time()
             self.db.execute(
                 "INSERT INTO queue_jobs (id, customer_id, status,"
-                " items_json, callback_url, created_at, updated_at)"
-                " VALUES (?,?,?,?,?,?,?)",
+                " items_json, callback_url, session_id, webhook_secret,"
+                " created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
                 (jid, customer_id, "queued", json.dumps(items),
-                 callback_url, now, now))
+                 callback_url, session_id, webhook_secret, now, now))
+            self._audit_locked(customer_id, "queue.created", order_id=jid,
+                               session_id=session_id,
+                               detail=f"{len(items)} items")
             self.db.commit()
             return self._get_job_locked(jid)
 
@@ -141,12 +267,21 @@ class OrderStore:
 
     def update_job(self, jid, **fields):
         with self._lock:
+            before = self._get_job_locked(jid)
             fields["updated_at"] = time.time()
             cols = ", ".join(f"{k}=?" for k in fields)
             self.db.execute(f"UPDATE queue_jobs SET {cols} WHERE id=?",
                             (*fields.values(), jid))
+            job = self._get_job_locked(jid)
+            if job and before and fields.get("status") \
+                    and fields["status"] != before["status"] \
+                    and fields["status"] in ("completed", "failed"):
+                self._audit_locked(
+                    job["customer_id"], "queue." + fields["status"],
+                    order_id=jid, session_id=job.get("session_id"),
+                    detail=job.get("error"))
             self.db.commit()
-            return self._get_job_locked(jid)
+            return job
 
     def next_queued_job(self):
         """Oldest queued job (FIFO), or None."""
@@ -155,6 +290,26 @@ class OrderStore:
                 "SELECT * FROM queue_jobs WHERE status='queued'"
                 " ORDER BY created_at ASC LIMIT 1").fetchone()
             return dict(row) if row else None
+
+    def count_active_jobs(self, customer_id):
+        """Non-terminal queue jobs for a customer (queue-overload
+        guard input for the API layer)."""
+        with self._lock:
+            return self.db.execute(
+                "SELECT COUNT(*) FROM queue_jobs WHERE customer_id=?"
+                " AND status IN ('queued', 'processing')",
+                (customer_id,)).fetchone()[0]
+
+    def interrupted_jobs(self):
+        """Non-terminal queue jobs (queued/processing). At server
+        startup every one of them has lost its in-memory session
+        binding, so the caller fails them as QUEUE_INTERRUPTED."""
+        with self._lock:
+            rows = self.db.execute(
+                "SELECT * FROM queue_jobs WHERE status IN"
+                " ('queued','processing') ORDER BY created_at ASC"
+            ).fetchall()
+            return [dict(r) for r in rows]
 
     def _get_locked(self, oid):
         row = self.db.execute("SELECT * FROM orders WHERE id=?",
@@ -167,12 +322,33 @@ class OrderStore:
 
     def update(self, oid, **fields):
         with self._lock:
+            before = self._get_locked(oid)
+            # Idempotency guard: a terminal status is final. A repeat
+            # reconciliation (or any stray transition attempt) leaves
+            # the order exactly as it is.
+            if before and before["status"] in TERMINAL_STATUSES \
+                    and fields.get("status") \
+                    and fields["status"] != before["status"]:
+                return before
             fields["updated_at"] = time.time()
             cols = ", ".join(f"{k}=?" for k in fields)
             self.db.execute(f"UPDATE orders SET {cols} WHERE id=?",
                             (*fields.values(), oid))
+            order = self._get_locked(oid)
+            # Audit every lifecycle transition (status change). The
+            # audit row is written in the same transaction as the
+            # transition itself — append-only, never updated.
+            if order and before and fields.get("status") \
+                    and fields["status"] != before["status"]:
+                self._audit_locked(
+                    order["customer_id"], "order." + fields["status"],
+                    order_id=oid, session_id=order.get("session_id"),
+                    fee_amount=order.get("fee_amount"),
+                    cost_amount=order.get("cost_amount"),
+                    currency=order.get("currency"),
+                    detail=order.get("error"))
             self.db.commit()
-            return self._get_locked(oid)
+            return order
 
     def set_prepared(self, oid, req_id, payment):
         return self.update(oid, req_id=req_id, status="prepared",
@@ -185,14 +361,23 @@ class OrderStore:
                                           if m.get("role") == "fee"))
 
     def mark_success(self, oid):
+        with self._lock:
+            before = self._get_locked(oid)
         order = self.update(oid, status="success")
-        if order and order["fee_amount"]:
+        # Fee is booked exactly once: only when THIS call transitioned
+        # the order into success. A repeat mark_success (e.g. a second
+        # reconciliation of the same order/tx) inserts nothing.
+        if order and order["status"] == "success" \
+                and order["fee_amount"] \
+                and (not before or before["status"] != "success"):
             with self._lock:
                 self.db.execute(
                     "INSERT INTO fee_ledger (order_id, customer_id,"
-                    " currency, fee_amount, created_at) VALUES (?,?,?,?,?)",
+                    " currency, fee_amount, session_id, created_at)"
+                    " VALUES (?,?,?,?,?,?)",
                     (oid, order["customer_id"], order["currency"],
-                     order["fee_amount"], time.time()))
+                     order["fee_amount"], order.get("session_id"),
+                     time.time()))
                 self.db.commit()
         return order
 

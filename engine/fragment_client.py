@@ -15,10 +15,12 @@ requests; signing happens in the customer's SDK (local signing).
 import json
 import re
 import time
+import urllib.error
 import urllib.request
 import urllib.parse
 
 import fragment_parse
+import protection
 
 FRAGMENT_BASE = "https://fragment.com"
 
@@ -65,7 +67,7 @@ class FragmentError(Exception):
 class FragmentClient:
     """One client per customer Fragment session (cookies)."""
 
-    def __init__(self, cookies, transport=None):
+    def __init__(self, cookies, transport=None, lane="purchase"):
         missing = [k for k in REQUIRED_COOKIES if not cookies.get(k)]
         if missing:
             raise FragmentError("INVALID_FRAGMENT_COOKIES",
@@ -73,6 +75,9 @@ class FragmentClient:
         self.cookies = dict(cookies)
         self._hash_cache = {}  # page_url -> (hash, fetched_at)
         self._transport = transport or self._urllib_post
+        # Protection pool: "purchase" (default) or "read" — selects
+        # the per-pool circuit breaker for this client's calls.
+        self.lane = lane
 
     # ---------- transport ----------
     def _cookie_header(self):
@@ -86,15 +91,69 @@ class FragmentClient:
         req.add_header("Cookie", self._cookie_header())
         for k, v in headers.items():
             req.add_header(k, v)
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        with urllib.request.urlopen(
+                req, timeout=protection.UPSTREAM_TIMEOUT_S) as resp:
             return resp.read().decode("utf-8", "replace")
 
-    def _fetch_page(self, page_url):
+    def _fetch_page_raw(self, page_url):
         req = urllib.request.Request(page_url, method="GET")
         req.add_header("User-Agent", UA)
         req.add_header("Cookie", self._cookie_header())
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        with urllib.request.urlopen(
+                req, timeout=protection.UPSTREAM_TIMEOUT_S) as resp:
             return resp.read().decode("utf-8", "replace")
+
+    # ---------- circuit breaker wiring (protection layer) ----------
+    @staticmethod
+    def _retry_after_s(exc):
+        try:
+            raw = exc.headers.get("Retry-After") if exc.headers else None
+            return float(raw) if raw else None
+        except (TypeError, ValueError):
+            return None
+
+    def _breaker_call(self, fn):
+        """Run one upstream call under the Fragment circuit breaker.
+        Classifies the outcome (429 / 5xx / timeout), converts
+        transport failures to FragmentError, and fails fast with
+        protection.FragmentUnavailable while the breaker is open."""
+        breaker = protection.breaker_for(self.lane)
+        probe = breaker.acquire()
+        try:
+            out = fn()
+        except urllib.error.HTTPError as e:
+            if e.code == 429:
+                breaker.record_failure(
+                    "rate_limited", probe,
+                    retry_after=self._retry_after_s(e))
+                raise FragmentError(
+                    "FRAGMENT_RATE_LIMITED",
+                    "fragment returned HTTP 429") from e
+            if e.code >= 500:
+                breaker.record_failure("server_error", probe)
+                raise FragmentError(
+                    "FRAGMENT_SERVER_ERROR",
+                    f"fragment returned HTTP {e.code}") from e
+            breaker.abandon(probe)  # other 4xx: upstream is alive
+            raise FragmentError(
+                "FRAGMENT_HTTP_ERROR",
+                f"fragment returned HTTP {e.code}") from e
+        except FragmentError:
+            breaker.abandon(probe)
+            raise
+        except Exception as e:  # URLError / timeout / OSError …
+            breaker.record_failure("timeout", probe)
+            raise FragmentError(
+                "FRAGMENT_UNREACHABLE", str(e)[:200]) from e
+        breaker.record_success(probe)
+        return out
+
+    def _guarded_post(self, url, data, headers):
+        return self._breaker_call(
+            lambda: self._transport(url, data, headers))
+
+    def _fetch_page(self, page_url):
+        return self._breaker_call(lambda: self._fetch_page_raw(page_url))
 
     # ---------- hash handling ----------
     def _get_hash(self, page_url, force=False):
@@ -118,7 +177,7 @@ class FragmentClient:
             h = self._get_hash(page_url, force=(attempt == 1))
             data = {"method": method}
             data.update({k: v for k, v in params.items() if v is not None})
-            raw = self._transport(f"{API_URL}?hash={h}", data, {
+            raw = self._guarded_post(f"{API_URL}?hash={h}", data, {
                 "X-Requested-With": "XMLHttpRequest",
                 "Referer": page_url,
                 "x-aj-referer": page_url,

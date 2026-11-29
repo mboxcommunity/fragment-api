@@ -18,6 +18,7 @@ session store and passed in per call.
 """
 
 import base64
+import functools
 import json
 import time
 import urllib.parse
@@ -27,6 +28,7 @@ from decimal import Decimal, InvalidOperation
 from fragment_client import (ADS_PAGE, FRAGMENT_BASE, FragmentClient,
                              FragmentError, ITEM_TYPES)
 from orders import OrderStore, fee_for
+import protection
 import toncell
 import verify as verify_mod
 import webhooks
@@ -163,6 +165,35 @@ class ServiceError(Exception):
         self.http = http  # optional HTTP status override for the API layer
 
 
+def _lane(lane):
+    """Per-customer upstream concurrency lane (protection layer).
+    Purchases run in the RESERVED 'purchase' pool; reads/search in
+    the 'read' pool — a search flood can never consume purchase
+    capacity. Methods using this decorator take customer_id first."""
+    def deco(fn):
+        @functools.wraps(fn)
+        def wrapper(self, customer_id, *args, **kwargs):
+            try:
+                with protection.UPSTREAM_GUARD.slot(customer_id, lane):
+                    return fn(self, customer_id, *args, **kwargs)
+            except protection.BusyError as e:
+                raise ServiceError("CONCURRENCY_LIMIT", e.message,
+                                   http=429)
+        return wrapper
+    return deco
+
+
+def _require_fragment_up():
+    """Fail purchase preparation fast while the PURCHASE pool's
+    circuit breaker is open — before any order row exists, so an
+    outage can never produce a half-prepared order. (The read pool's
+    breaker is separate and never consulted here.)"""
+    if protection.breaker_for("purchase").is_open():
+        raise ServiceError("FRAGMENT_UNAVAILABLE",
+                           "fragment circuit open; try again shortly",
+                           http=503)
+
+
 def _roles_from_fragment_tx(link, currency):
     """Convert Fragment's TON Connect transaction into our message list
     with roles. Fragment's messages are passed through verbatim."""
@@ -183,15 +214,24 @@ class FragmentService:
         self.store = store
         self.fee_wallet = fee_wallet
         self.fee_percent = fee_percent  # None -> orders.FEE_PERCENT
+        # Marketplace search/detail cache (protection layer): absorbs
+        # search floods; stale entries are served while the read
+        # pool's breaker is open.
+        self._search_cache = protection.TTLCache(
+            protection.SEARCH_CACHE_TTL_S)
 
     # ---------- webhooks ----------
     def _notify(self, order):
         """Fire the order's webhook if it has one and is terminal.
-        Best-effort: webhook failures never affect the order flow."""
+        Best-effort: webhook failures never affect the order flow.
+        Deliveries are HMAC-signed with the webhook secret the order
+        snapshotted from its session at creation (orders created
+        before session secrets existed have none and go unsigned)."""
         if not order or not order.get("callback_url"):
             return
         if order.get("status") not in TERMINAL_STATUSES:
             return
+        secret = order.get("webhook_secret")
         webhooks.fire(order["callback_url"], {
             "order_id": order["id"],
             "status": order["status"],
@@ -205,13 +245,16 @@ class FragmentService:
                 "cost_amount": order.get("cost_amount"),
                 "error": order.get("error"),
             },
-        })
+        }, secret=secret)
 
     # ---------- order creation ----------
+    @_lane("purchase")
     def create_order(self, customer_id, cookies, account, product,
                      username, currency="TON", amount=None, months=None,
                      idempotency_key=None, max_cost=None,
-                     callback_url=None):
+                     callback_url=None, session_id=None,
+                     webhook_secret=None):
+        _require_fragment_up()
         cap = None
         if max_cost is not None:
             if currency != "TON":
@@ -226,7 +269,8 @@ class FragmentService:
             customer_id, product, username, currency,
             "usdt_ton" if currency == "USDT" else "ton",
             amount=amount, months=months, idempotency_key=idempotency_key,
-            callback_url=callback_url)
+            callback_url=callback_url, session_id=session_id,
+            webhook_secret=webhook_secret)
         if not fresh:
             if order["status"] in ("prepared", "created") and order["payment_json"]:
                 return order, json.loads(order["payment_json"])
@@ -296,36 +340,85 @@ class FragmentService:
         return order, payment
 
     # ---------- marketplace reads ----------
-    def marketplace_search(self, cookies, search_type, query="",
-                           sort=None, filter_=None, offset_id=None,
-                           extra=None):
-        client = FragmentClient(cookies)
-        out = client.search_auctions(search_type, query=query, sort=sort,
-                                     filter_=filter_,
-                                     offset_id=offset_id, extra=extra)
+    def marketplace_search(self, customer_id, cookies, search_type,
+                           query="", sort=None, filter_=None,
+                           offset_id=None, extra=None):
+        """Cached (SEARCH_CACHE_TTL_S) so search floods don't reach
+        Fragment 1:1. On upstream failure — including the read pool's
+        breaker being open — the last cached result is served stale
+        when one exists."""
+        key = ("search", search_type, query, sort, filter_, offset_id,
+               json.dumps(extra, sort_keys=True) if extra else None)
+        fresh = self._search_cache.get(key)
+        if fresh is not None:
+            return fresh
+        try:
+            with protection.UPSTREAM_GUARD.slot(customer_id, "read"):
+                client = FragmentClient(cookies, lane="read")
+                out = client.search_auctions(
+                    search_type, query=query, sort=sort,
+                    filter_=filter_, offset_id=offset_id, extra=extra)
+        except protection.BusyError as e:
+            stale = self._search_cache.get_stale(key)
+            if stale is not None:
+                return stale
+            raise ServiceError("CONCURRENCY_LIMIT", e.message, http=429)
+        except (protection.FragmentUnavailable, FragmentError) as e:
+            stale = self._search_cache.get_stale(key)
+            if stale is not None:
+                return stale
+            if isinstance(e, protection.FragmentUnavailable):
+                raise ServiceError("FRAGMENT_UNAVAILABLE", e.message,
+                                   http=503)
+            raise
         out["source"] = "fragment.com searchAuctions (HTML, parsed)"
+        self._search_cache.put(key, out)
         return out
 
-    def marketplace_info(self, cookies, kind, slug):
-        client = FragmentClient(cookies)
+    def marketplace_info(self, customer_id, cookies, kind, slug):
+        key = ("info", kind, slug)
+        fresh = self._search_cache.get(key)
+        if fresh is not None:
+            return fresh
         try:
-            return client.item_info(kind, slug)
+            with protection.UPSTREAM_GUARD.slot(customer_id, "read"):
+                client = FragmentClient(cookies, lane="read")
+                out = client.item_info(kind, slug)
+        except protection.BusyError as e:
+            stale = self._search_cache.get_stale(key)
+            if stale is not None:
+                return stale
+            raise ServiceError("CONCURRENCY_LIMIT", e.message, http=429)
         except FragmentError as e:
             if e.code == "ITEM_NOT_FOUND":
                 raise ServiceError("ITEM_NOT_FOUND", e.message, http=404)
+            stale = self._search_cache.get_stale(key)
+            if stale is not None:
+                return stale
             raise
+        except protection.FragmentUnavailable as e:
+            stale = self._search_cache.get_stale(key)
+            if stale is not None:
+                return stale
+            raise ServiceError("FRAGMENT_UNAVAILABLE", e.message,
+                               http=503)
+        self._search_cache.put(key, out)
+        return out
 
     # ---------- marketplace orders (bid / fixed-price buy) ----------
+    @_lane("purchase")
     def create_marketplace_order(self, customer_id, cookies, account,
                                  kind, slug, bid_ton=None, buy=False,
                                  idempotency_key=None, max_cost=None,
-                                 callback_url=None):
+                                 callback_url=None, session_id=None,
+                     webhook_secret=None):
         """Prepare a bid (or fixed-price buy) for a username / number /
         gift. TON only — Fragment's marketplace settles in TON.
 
         For buy=True the bid is taken from the item's own listed sale
         price (Fragment treats a bid at the sale price as an instant
         purchase); the caller's bid_ton is ignored."""
+        _require_fragment_up()
         if kind not in ITEM_TYPES:
             raise ServiceError("VALIDATION_ERROR", f"unknown kind {kind}")
         client = FragmentClient(cookies)
@@ -357,7 +450,9 @@ class FragmentService:
         order, fresh = self.store.create(
             customer_id, product, slug, "TON", "ton",
             amount=principal, idempotency_key=idempotency_key,
-            callback_url=callback_url, detail=detail)
+            callback_url=callback_url, detail=detail,
+            session_id=session_id,
+            webhook_secret=webhook_secret)
         if not fresh:
             if order["status"] in ("prepared", "created") \
                     and order["payment_json"]:
@@ -370,12 +465,15 @@ class FragmentService:
             order, account, detail, req_id, link, principal, cap)
 
     # ---------- ads credit ----------
+    @_lane("purchase")
     def create_ads_order(self, customer_id, cookies, account,
                          ads_account, amount_ton, idempotency_key=None,
-                         max_cost=None, callback_url=None):
+                         max_cost=None, callback_url=None,
+                         session_id=None, webhook_secret=None):
         """Prepare a Telegram Ads recharge (TON only). ads_account is
         the Ads account identifier exactly as Fragment's ads UI shows
         it; Fragment resolves it server-side."""
+        _require_fragment_up()
         if not ads_account or not isinstance(ads_account, str):
             raise ServiceError("VALIDATION_ERROR", "account is required")
         try:
@@ -396,7 +494,9 @@ class FragmentService:
         order, fresh = self.store.create(
             customer_id, "ads", ads_account, "TON", "ton",
             amount=principal, idempotency_key=idempotency_key,
-            callback_url=callback_url, detail=detail)
+            callback_url=callback_url, detail=detail,
+            session_id=session_id,
+            webhook_secret=webhook_secret)
         if not fresh:
             if order["status"] in ("prepared", "created") \
                     and order["payment_json"]:
@@ -458,7 +558,8 @@ class FragmentService:
         return order, payment
 
     # ---------- owned assets (on-chain via tonapi) ----------
-    def owned_assets(self, account, kind):
+    @_lane("read")
+    def owned_assets(self, customer_id, account, kind):
         """NFTs of the pinned Telegram collection owned by the
         session wallet, read on-chain via tonapi. Fragment's account
         pages show the same data; the chain is the address-bound
@@ -553,14 +654,17 @@ class FragmentService:
             http=404)
 
     # ---------- NFT transfer preparation ----------
+    @_lane("purchase")
     def create_transfer_order(self, customer_id, account, kind, slug,
                               to_address, nft_address=None,
-                              callback_url=None):
+                              callback_url=None, session_id=None,
+                     webhook_secret=None):
         """Prepare a wallet-to-wallet NFT transfer (TEP-62). Fragment
         exposes no /api method for wallet-address transfers; the item
         contracts implement the standard TON NFT interface, so the
         prepared message is built here and verified + signed locally
         by the owner's SDK like every other payment."""
+        _require_fragment_up()
         if kind not in ITEM_TYPES:
             raise ServiceError("VALIDATION_ERROR", f"unknown kind {kind}")
         try:
@@ -582,7 +686,9 @@ class FragmentService:
         order, fresh = self.store.create(
             customer_id, "transfer", view["slug"] or slug or "", "TON",
             "ton", amount=TRANSFER_VALUE_NANO,
-            callback_url=callback_url, detail=detail)
+            callback_url=callback_url, detail=detail,
+            session_id=session_id,
+            webhook_secret=webhook_secret)
         payment = {"valid_until": int(time.time()) + PAYMENT_TTL_S,
                    "network": "-239", "from": account.get("address"),
                    "messages": [{"address": nft_raw,
@@ -599,6 +705,7 @@ class FragmentService:
         return order, payment
 
     # ---------- signed submission ----------
+    @_lane("purchase")
     def submit_boc(self, customer_id, cookies, account, order_id, boc_b64):
         order = self.store.get(order_id)
         if not order or order["customer_id"] != customer_id:
@@ -617,7 +724,16 @@ class FragmentService:
             raise ServiceError("INVALID_SIGNED_MESSAGE", "boc is not base64")
 
         self.store.update(order_id, status="submitted", boc=boc_b64)
-        self._broadcast(boc_b64)
+        try:
+            self._broadcast(boc_b64)
+        except ServiceError:
+            # The broadcast request may or may not have reached the
+            # chain — its outcome is uncertain, so the order becomes
+            # ambiguous (reconcile on-chain by tx hash; NEVER re-pay).
+            amb = self.store.update(order_id, status="ambiguous",
+                                    error="BROADCAST_UNCERTAIN")
+            self._notify(amb)
+            return amb
         self.store.update(order_id, status="processing")
 
         detail = {}
@@ -655,12 +771,26 @@ class FragmentService:
                                boc_b64,
                                {"confirm_method": None,
                                 "confirm_params": None})
+        except protection.FragmentUnavailable as e:
+            # The breaker is open: the confirmation never reached
+            # Fragment, but the payment is already broadcast —
+            # ambiguous; reconcile on-chain, never re-pay.
+            amb = self.store.update(order_id, status="ambiguous",
+                                    error="FRAGMENT_UNAVAILABLE")
+            self._notify(amb)
+            return amb
         except FragmentError as e:
             # Marketplace payments settle on-chain via the auction
             # contract itself; a confirmReq failure after a successful
             # broadcast cannot be read as "not paid" — reconcile.
-            if product in ("bid", "buy") or \
-                    e.code == "TON_TRANSACTION_CONFIRMATION_UNCERTAIN":
+            # Transport-level confirm failures (unreachable / 429 /
+            # 5xx) are equally uncertain: the confirmation may have
+            # landed. Only a definitive Fragment business error fails
+            # the order.
+            if product in ("bid", "buy") or e.code in (
+                    "TON_TRANSACTION_CONFIRMATION_UNCERTAIN",
+                    "FRAGMENT_UNREACHABLE", "FRAGMENT_RATE_LIMITED",
+                    "FRAGMENT_SERVER_ERROR"):
                 amb = self.store.update(order_id, status="ambiguous",
                                         error=e.code)
                 self._notify(amb)
@@ -674,7 +804,8 @@ class FragmentService:
         return done
 
     # ---------- wallet ----------
-    def wallet_balance(self, account):
+    @_lane("read")
+    def wallet_balance(self, customer_id, account):
         """On-chain balance of the session's own wallet.
 
         Fragment is non-custodial and its web API exposes no balance or
@@ -707,7 +838,8 @@ class FragmentService:
             "source": "on-chain via tonapi (Fragment holds no balance)",
         }
 
-    def wallet_transactions(self, account, limit=20):
+    @_lane("read")
+    def wallet_transactions(self, customer_id, account, limit=20):
         """On-chain transfer history of the session's own wallet.
 
         Fragment exposes no history API, so — like the balance — the
@@ -745,13 +877,24 @@ class FragmentService:
 
     @staticmethod
     def _tonapi_get(path):
-        req = urllib.request.Request(TONAPI_BASE + path,
-                                     headers={"Accept": "application/json"})
-        try:
-            with urllib.request.urlopen(req, timeout=20) as resp:
-                return json.loads(resp.read())
-        except Exception as e:
-            raise FragmentError("WALLET_LOOKUP_FAILED", str(e)[:200])
+        """Chain read (tonapi) with retry + exponential backoff —
+        this is the reconciliation path, so transient provider
+        failures must not lose a reconciliation. Attempts and backoff
+        live in protection (CHAIN_READ_ATTEMPTS / CHAIN_READ_BACKOFF_S).
+        Chain reads are never blocked by the Fragment breakers."""
+        last = None
+        for attempt in range(protection.CHAIN_READ_ATTEMPTS):
+            req = urllib.request.Request(
+                TONAPI_BASE + path, headers={"Accept": "application/json"})
+            try:
+                with urllib.request.urlopen(req, timeout=20) as resp:
+                    return json.loads(resp.read())
+            except Exception as e:  # provider failure: back off, retry
+                last = e
+                if attempt + 1 < protection.CHAIN_READ_ATTEMPTS:
+                    time.sleep(protection.CHAIN_READ_BACKOFF_S
+                               * (2 ** attempt))
+        raise FragmentError("WALLET_LOOKUP_FAILED", str(last)[:200])
 
     @staticmethod
     def _broadcast(boc_b64):

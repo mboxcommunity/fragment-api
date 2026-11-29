@@ -13,11 +13,15 @@ Usage:
                       max_ton_per_order=5_000_000_000)
     order = api.buy_stars("@durov", 100)      # verified + signed locally
 
-No API key is needed — sessions are keyless by default (your Fragment
-cookies are the credential). An admin-issued api_key may still be
-passed; it is optional.
+No API key is needed — sessions are keyless (your Fragment cookies
+are the credential). API keys are retired: the server rejects any
+request that presents one. Each session is issued a webhook_secret
+at creation (see api.webhook_secret) for verifying webhook
+deliveries.
 """
 
+import hashlib
+import hmac
 import json
 import os
 import subprocess
@@ -56,6 +60,24 @@ class SDKError(Exception):
         super().__init__(f"{code}: {message}")
         self.code = code
         self.message = message
+
+
+def verify_webhook_signature(body, signature, secret):
+    """Verify a webhook delivery's X-Fragment-Signature header.
+
+    body: the RAW request body exactly as received (bytes, or str —
+    encoded as UTF-8). signature: the X-Fragment-Signature header
+    value ("sha256=<hex>"). secret: the session's webhook_secret
+    (returned once at session creation; the SDK stores it as
+    api.webhook_secret). Returns True only on an exact HMAC-SHA256
+    match."""
+    if isinstance(body, str):
+        body = body.encode()
+    if not signature or not secret:
+        return False
+    expected = "sha256=" + hmac.new(
+        secret.encode(), body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, str(signature).strip())
 
 
 def _helper(cmd, payload):
@@ -99,6 +121,7 @@ class FragmentAPI:
         self.max_usdt_per_order = max_usdt_per_order
         self.max_fee_percent = max_fee_percent
         self._session_token = None
+        self.webhook_secret = None  # set by _open_session()
         acct = _helper("derive", {"seed": seed, "wallet_type": wallet_type})
         self.account = {"address": acct["address"],
                         "chain": "-239",
@@ -132,15 +155,21 @@ class FragmentAPI:
             raise SDKError("NETWORK_ERROR", str(e)[:200])
 
     def _open_session(self):
+        # Keyless only — API keys are retired; the server rejects a
+        # request that presents one (API_KEYS_RETIRED), so the SDK
+        # never sends the legacy api_key argument any more.
         body = {"cookies": self.cookies, "account": self.account}
-        if self.api_key:  # optional — sessions are keyless by default
-            body["api_key"] = self.api_key
         out = self._call("POST", "/api/v1/session", body)
         if not out.get("success"):
             err = out.get("error") or {}
             raise SDKError(err.get("error_code", "AUTH_FAILED"),
                            err.get("message", ""))
         self._session_token = out["session_token"]
+        # Session-scoped webhook secret (issued once, at creation):
+        # webhooks for this session's orders are signed with it.
+        # Verify deliveries with verify_webhook_signature(body,
+        # signature, api.webhook_secret).
+        self.webhook_secret = out.get("webhook_secret")
 
     # ---------- public ----------
     def buy_stars(self, username, amount, currency="TON",

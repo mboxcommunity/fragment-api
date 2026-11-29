@@ -16,10 +16,13 @@
  *     cookies: {...}, seed: "24 words…", maxTonPerOrder: 5_000_000_000n});
  *   const order = await api.buyStars("@durov", 100);
  *
- * No API key is needed — sessions are keyless by default (your
- * Fragment cookies are the credential). An admin-issued apiKey may
- * still be passed; it is optional.
+ * No API key is needed — sessions are keyless (your Fragment
+ * cookies are the credential). API keys are retired: the server
+ * rejects any request that presents one. Each session is issued a
+ * webhookSecret at creation (api.webhookSecret) for verifying
+ * webhook deliveries.
  */
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { Address, Cell, WalletContractV4, WalletContractV5R1, beginCell, internal } from "@ton/ton";
 import { mnemonicToPrivateKey } from "@ton/crypto";
 import {
@@ -34,6 +37,29 @@ import {
 export * from "./verify";
 
 export const DEFAULT_BASE = "https://fragment-api.mboxcommunity.org";
+
+/**
+ * Verify a webhook delivery's X-Fragment-Signature header.
+ *
+ * body: the RAW request body exactly as received (string or Buffer).
+ * signature: the X-Fragment-Signature header value ("sha256=<hex>").
+ * secret: the session's webhookSecret (returned once at session
+ * creation; the SDK stores it as api.webhookSecret). Returns true
+ * only on an exact HMAC-SHA256 match.
+ */
+export function verifyWebhookSignature(
+  body: string | Buffer,
+  signature: string | null | undefined,
+  secret: string,
+): boolean {
+  if (!signature || !secret) return false;
+  const raw = typeof body === "string" ? Buffer.from(body, "utf8") : body;
+  const expected =
+    "sha256=" + createHmac("sha256", secret).update(raw).digest("hex");
+  const a = Buffer.from(expected);
+  const b = Buffer.from(String(signature).trim());
+  return a.length === b.length && timingSafeEqual(a, b);
+}
 
 // Explicit browser-like User-Agent: Cloudflare at our zone edge
 // returns 1010/403 to default HTTP-client UAs.
@@ -119,6 +145,8 @@ export class FragmentAPI {
   };
   private readonly ctx: WalletCtx;
   private sessionToken: string | null = null;
+  /** Session-scoped webhook secret, set at session creation. */
+  webhookSecret: string | null = null;
 
   private constructor(opts: FragmentAPIOptions, ctx: WalletCtx) {
     this.ctx = ctx;
@@ -178,16 +206,23 @@ export class FragmentAPI {
   }
 
   private async openSession(): Promise<void> {
+    // Keyless only — API keys are retired; the server rejects a
+    // request that presents one (API_KEYS_RETIRED), so the SDK never
+    // sends the legacy apiKey option any more.
     const body: Record<string, unknown> = {
       cookies: this.opts.cookies, account: this.account,
     };
-    if (this.opts.apiKey) body.api_key = this.opts.apiKey;
     const out = await this.call("POST", "/api/v1/session", body);
     if (!out.success) {
       const err = out.error || {};
       throw new SDKError(err.error_code || "AUTH_FAILED", err.message || "");
     }
     this.sessionToken = out.session_token;
+    // Session-scoped webhook secret (issued once, at creation):
+    // webhooks for this session's orders are signed with it. Verify
+    // deliveries with verifyWebhookSignature(body, signature,
+    // api.webhookSecret).
+    this.webhookSecret = out.webhook_secret ?? null;
   }
 
   private static unwrap(out: any, key: string): any {

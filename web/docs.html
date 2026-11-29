@@ -54,8 +54,28 @@
 {"cookies": {"stel_ssid": "…", "stel_dt": "…", "stel_token": "…"},
  "account": {"address": "0:…", "chain": "-239", "walletStateInit": "…", "publicKey": "…"}}
 
-→ {"success": true, "session_token": "…", "customer_id": "pub_…"}</pre>
-  <p>Send the session token as <code>Authorization: Bearer &lt;session_token&gt;</code> on every other call. Sessions last 24 hours. Keyless session creation is rate-limited per cookie and per IP (<code>RATE_LIMIT_EXCEEDED</code>). An admin-issued API key (<code>mfrag_…</code>) may still be sent as <code>"api_key"</code> — it is optional, and a keyed session keeps a stable customer id across cookie rotations.</p>
+→ {"success": true, "session_token": "…", "customer_id": "pub_…",
+   "webhook_secret": "whsec_…"}</pre>
+  <p>Send the session token as <code>Authorization: Bearer &lt;session_token&gt;</code> on every other call. Sessions last 24 hours. Your <code>customer_id</code> is an HMAC of your cookie under a server-side secret — it changes if you rotate your Fragment cookie (open a new session; old orders stay under the old id). The <code>webhook_secret</code> is issued once per session and signs that session's webhook deliveries (see Webhooks) — store it when you open the session; it cannot be recovered later. <b>API keys are retired:</b> a request that presents one is rejected with <code>401 API_KEYS_RETIRED</code>. Keyless access is the only mode.</p>
+
+  <h3>Access &amp; flood guards</h3>
+  <p>One public mode for everyone, and one price: the per-transaction fee (0.01%). There is no prepaid balance and nothing to top up — the fee travels inside each purchase. Requests are flood-guarded per IP and per customer:</p>
+  <table>
+    <tr><th>Guard</th><th>Limit</th><th>On exceed</th></tr>
+    <tr><td>Per IP</td><td>1,000 requests/hour</td><td><code>429 RATE_LIMIT_EXCEEDED</code></td></tr>
+    <tr><td>Per customer (cookie identity)</td><td>1,000 requests/hour</td><td><code>429 RATE_LIMIT_EXCEEDED</code></td></tr>
+  </table>
+
+  <h3>Protection layer</h3>
+  <p>The service shields Fragment (and your purchases) from floods:</p>
+  <ul>
+    <li><b>Split concurrency pools.</b> Each customer may run up to <b>4 concurrent purchase operations</b> (prepare/confirm) in a reserved pool that read traffic can never consume, plus up to <b>8 concurrent reads/searches</b> in their own pool. Excess calls wait briefly, then return <code>429 CONCURRENCY_LIMIT</code>.</li>
+    <li><b>Upstream timeouts.</b> Every Fragment call times out at 20 seconds.</li>
+    <li><b>Caches.</b> Marketplace search and item detail are cached for 30 seconds; the price snapshot for 15 seconds — and a stale price snapshot keeps being served (flagged <code>stale</code>) when a refresh fails.</li>
+    <li><b>Circuit breakers, per pool.</b> If Fragment fails repeatedly (HTTP 429, 5xx, or timeouts — tracked separately), that pool's breaker opens for a cooldown (at least 60s, longer when Fragment sends <code>Retry-After</code>). While the read breaker is open, searches serve stale cache or <code>503 FRAGMENT_UNAVAILABLE</code>; while the purchase breaker is open, purchase preparation fails fast with <code>503 FRAGMENT_UNAVAILABLE</code> — never a half-prepared order. After the cooldown, a small probe call tests recovery. One pool's outage never blocks the other pool.</li>
+    <li><b>Queue bounds.</b> At most 20 items per queue job and 5 active jobs per customer; beyond that, <code>429 QUEUE_FULL</code>.</li>
+  </ul>
+  <p>Uncertain purchases stay safe: after a payment is broadcast, an uncertain confirmation leaves the order <code>ambiguous</code> — it is never automatically re-prepared or re-paid, and it is reconciled against the chain (tonapi), which the Fragment breakers never block.</p>
 
   <h2>Endpoints</h2>
   <table>
@@ -170,7 +190,7 @@ POST /api/v1/usernames/myname/transfer
 → {"success": true, "order": {"id": "ord_…", "product": "ads", …}, "payment": {…}}</pre>
   <p>TON only — Fragment exposes no other rail for Ads. The <code>account</code> value is the Telegram Ads account identifier exactly as Fragment shows it; Fragment resolves it server-side. Same verify/sign/submit flow and the same optional <code>max_cost</code> / <code>callback_url</code> / <code>idempotency_key</code> fields.</p>
   <h3>Prices feed</h3>
-  <p><code>GET /api/v1/prices</code> and <code>GET /api/v1/prices/feed</code> are served from a server-side cache over the house session (refreshed every 120 s). The feed is the polling-friendly form:</p>
+  <p><code>GET /api/v1/prices</code> and <code>GET /api/v1/prices/feed</code> are served from a server-side cache over the house session (refreshed every 15 s). The feed is the polling-friendly form:</p>
   <pre>GET /api/v1/prices/feed
 → {"success": true, "available": true,
    "snapshot_at": "2026-11-29T06:00:00Z", "stale": false, "ttl_s": 120,
@@ -192,6 +212,7 @@ GET /api/v1/queue/que_…
                   "status": "prepared", "order_id": "ord_…",
                   "payment": {…}}, …]}}</pre>
   <p>Job statuses: <code>queued → processing → completed | failed</code>. Each result carries its own <code>status</code> (<code>prepared</code> or <code>failed</code> with an error code). A job whose session has expired before processing fails with <code>SESSION_LOST</code> — open a new session and re-queue.</p>
+  <p><b>Server restarts:</b> a job's session lives in server memory only, so a job that is still <code>queued</code> or <code>processing</code> when the service restarts can never resume. On startup the service fails every such job with error <code>QUEUE_INTERRUPTED</code> and fires its webhook (if any) — jobs are never left silently stuck. Orders already prepared by the job are unaffected; re-queue the remaining items under a new session.</p>
 
   <h3>Webhooks</h3>
   <p>Pass <code>callback_url</code> on a buy call (or per queue item, or once for a whole queue job) and the service POSTs a JSON payload when the order reaches a terminal status (<code>success</code>, <code>failed</code>, <code>ambiguous</code>):</p>
@@ -200,6 +221,23 @@ GET /api/v1/queue/que_…
             "currency": "TON", "fee_amount": 100000,
             "cost_amount": 1000000000, "error": null}}</pre>
   <p>For a queue job the payload has <code>"kind": "queue"</code> and a per-item <code>results</code> summary in <code>detail</code>. Delivery is retried 3 times with backoff; a failing webhook never blocks or fails the order itself.</p>
+
+  <h3>Webhook signatures</h3>
+  <p>Deliveries are signed with your <b>session's</b> <code>webhook_secret</code> — the <code>whsec_…</code> value returned once when you opened the session. Orders and queue jobs snapshot the secret at creation, so deliveries stay verifiable even after the session expires. The delivery carries the header:</p>
+  <pre>X-Fragment-Signature: sha256=&lt;HMAC-SHA256(webhook_secret, raw request body)&gt;</pre>
+  <p>Verify it against the <b>raw</b> body bytes before parsing — re-serialized JSON will not match. Both SDKs ship a constant-time helper:</p>
+  <pre># Python
+from fragment_api_sdk import verify_webhook_signature
+
+ok = verify_webhook_signature(raw_body_bytes,
+                              request.headers["X-Fragment-Signature"],
+                              WEBHOOK_SECRET)</pre>
+  <pre>// JavaScript / TypeScript
+import { verifyWebhookSignature } from "fragment-api-sdk";
+
+const ok = verifyWebhookSignature(rawBody,
+  req.headers["x-fragment-signature"], WEBHOOK_SECRET);</pre>
+  <p>The SDKs store the secret from session creation (<code>api.webhook_secret</code> / <code>api.webhookSecret</code>). Orders created before session secrets existed are delivered unsigned — treat any unsigned delivery as unauthenticated and confirm important outcomes with <code>GET /api/v1/orders/{id}</code>.</p>
 
   <h3>Sign &amp; submit</h3>
   <p>Verify the prepared payment (checklist below), sign it locally, then submit the signed transaction cell:</p>
@@ -242,13 +280,27 @@ job = api.create_queue([{"product": "stars", "username": "@durov",
 print(api.get_order(order["id"]))</pre>
 
   <h2>Fees</h2>
-  <p>The service fee is <b>0.01%</b> of the Fragment price. For TON orders it travels as its own leg inside your signed transaction, so every fee is verifiable on-chain. For USDT orders the fee is recorded in the order ledger and settled periodically. Your SDK enforces your own fee cap independently — a payment whose fee exceeds your cap is never signed.</p>
+  <p><b>Simple Pricing. One Rate. All Services.</b> The service fee is <b>0.01%</b> of the transaction value on every supported purchase service — Stars, Premium, usernames, numbers, gifts and Ads credit. No pricing tiers, no hidden fees. The full technical specification is in <code>docs/fee-policy.md</code>.</p>
+  <ul>
+    <li><b>Successful transactions only</b> — a failed or expired order is never charged.</li>
+    <li><b>No double charging</b> — retries and status reconciliation never book a fee twice; the fee is recorded exactly once, when the order succeeds.</li>
+    <li><b>Rounding</b> — the fee is computed in the payment currency's smallest unit (nanoTON / USDT micro-units) and always rounds <b>down</b>, in the customer's favour. There is no minimum fee.</li>
+    <li><b>Fee currency</b> — fees are charged in the payment currency (TON or USDT), never in the delivered product: a Stars purchase pays its fee in TON or USDT, not in Stars.</li>
+    <li><b>TON orders</b> — the fee travels as its own leg inside your signed transaction, verifiable on-chain.</li>
+    <li><b>USDT orders</b> — the fee is recorded in the order ledger and settled periodically.</li>
+    <li><b>NFT transfers</b> carry no service fee.</li>
+  </ul>
+  <p>Order records show the transaction value and the fee charged. Your SDK enforces your own fee cap independently — a payment whose fee exceeds your cap is never signed.</p>
 
   <h2>Errors</h2>
   <table>
     <tr><th>Code</th><th>Meaning</th></tr>
-    <tr><td><code>INVALID_API_KEY</code></td><td>An API key was supplied but is unknown or revoked. (Keys are optional.)</td></tr>
-    <tr><td><code>RATE_LIMIT_EXCEEDED</code></td><td>Keyless session creation is rate-limited per cookie and per IP — wait and retry.</td></tr>
+    <tr><td><code>API_KEYS_RETIRED</code></td><td>An API key was presented. Keys are retired — open a keyless session with your Fragment cookies instead.</td></tr>
+    <tr><td><code>RATE_LIMIT_EXCEEDED</code></td><td>A flood guard was hit — 1,000 requests/hour per IP or per customer. Wait and retry.</td></tr>
+    <tr><td><code>CONCURRENCY_LIMIT</code></td><td>Too many concurrent operations in a pool (4 purchase / 8 read per customer). Wait briefly and retry.</td></tr>
+    <tr><td><code>QUEUE_FULL</code></td><td>Too many active queue jobs for your account (max 5) — wait for jobs to finish.</td></tr>
+    <tr><td><code>FRAGMENT_UNAVAILABLE</code></td><td>Fragment is failing and the circuit breaker is open; reads may serve stale data instead. Retry after a short cooldown.</td></tr>
+    <tr><td><code>QUEUE_INTERRUPTED</code></td><td>The service restarted while the job was queued/processing; its in-memory session was lost. The job is failed (never silently stuck) — re-queue under a new session.</td></tr>
     <tr><td><code>PRICE_EXCEEDS_MAX_COST</code></td><td>The prepared payment total exceeded your <code>max_cost</code> cap; nothing was signed or paid.</td></tr>
     <tr><td><code>QUEUE_NOT_FOUND</code></td><td>No such queue job for your account.</td></tr>
     <tr><td><code>SESSION_LOST</code></td><td>A queue job's session expired before processing — open a new session and re-queue.</td></tr>

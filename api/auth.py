@@ -1,15 +1,22 @@
-"""API keys + sessions for our Fragment API.
+"""Sessions (+ retired API keys) for our Fragment API.
 
-Trust model (v1):
-- API keys are OPTIONAL. A customer may open a session with an admin-
-  issued key (stored SHA-256 hashed only), or keyless: the public
-  customer id is derived from their own Fragment cookie
-  (pub_<sha256(stel_ssid)[:16]>), so a keyless session can only ever
-  act on the account its cookies belong to. Keyless session creation
-  is rate-limited per cookie and per IP (see RateLimiter).
+Trust model (current):
+- Keyless public access is the ONLY public mode. The public customer
+  id is derived from the caller's own Fragment cookie
+  (pub_<sha256(stel_ssid)[:16]>), so a session can only ever act on
+  the account its cookies belong to. Session creation is rate-limited
+  per cookie and per IP (see RateLimiter in server.py).
 - A session binds the customer id to the customer's Fragment cookies +
   TON account object (derived by their SDK locally). Cookies live in
   server MEMORY only (never on disk), TTL-bound.
+- Each session gets a webhook_secret at creation, returned once in
+  the session response. Webhook deliveries for that session's orders
+  are HMAC-SHA256 signed with it (X-Fragment-Signature).
+- API keys are RETIRED from the public surface (owner decision
+  2026-11-29): session creation presenting an mfrag_ key is rejected
+  with API_KEYS_RETIRED. The KeyStore below remains for internal /
+  historical records only; nothing in the public API authenticates
+  with it any more.
 - Planned hardening (documented, not yet built): replace the cookie
   session with the ton_proof challenge flow (research doc (c)),
   so the session is cryptographically bound to the signing wallet.
@@ -20,6 +27,7 @@ import secrets
 import sqlite3
 import threading
 import time
+import uuid
 
 SESSION_TTL_S = 24 * 3600
 
@@ -38,22 +46,57 @@ def _hash(key):
     return hashlib.sha256(key.encode()).hexdigest()
 
 
+def _new_secret():
+    return "whsec_" + secrets.token_hex(24)
+
+
 class KeyStore:
     def __init__(self, path):
         self.db = sqlite3.connect(path, check_same_thread=False)
         self._lock = threading.Lock()
         self.db.executescript(_SCHEMA)
-        self.db.commit()
+        # Phase 4 migration: stable key_id, display prefix, per-key
+        # webhook secret. Pre-existing keys (e.g. the owner pilot key)
+        # get a key_id + webhook secret backfilled on first open so
+        # their orders can be signed too; the key itself is untouched.
+        cols = [r[1] for r in self.db.execute(
+            "PRAGMA table_info(api_keys)").fetchall()]
+        with self._lock:
+            if "key_id" not in cols:
+                self.db.execute(
+                    "ALTER TABLE api_keys ADD COLUMN key_id TEXT")
+            if "prefix" not in cols:
+                self.db.execute(
+                    "ALTER TABLE api_keys ADD COLUMN prefix TEXT")
+            if "webhook_secret" not in cols:
+                self.db.execute(
+                    "ALTER TABLE api_keys ADD COLUMN webhook_secret TEXT")
+            rows = self.db.execute(
+                "SELECT key_hash FROM api_keys WHERE key_id IS NULL"
+                " OR webhook_secret IS NULL").fetchall()
+            for (kh,) in rows:
+                self.db.execute(
+                    "UPDATE api_keys SET key_id=COALESCE(key_id,?),"
+                    " webhook_secret=COALESCE(webhook_secret,?)"
+                    " WHERE key_hash=?",
+                    ("key_" + uuid.uuid4().hex[:16], _new_secret(), kh))
+            self.db.commit()
 
     def issue(self, customer_id, label=""):
+        """Issue a key. Returns (raw_key, key_id, webhook_secret);
+        the raw key and secret are shown to the caller ONCE."""
         key = "mfrag_" + secrets.token_hex(20)
+        key_id = "key_" + uuid.uuid4().hex[:16]
+        secret = _new_secret()
         with self._lock:
             self.db.execute(
-                "INSERT INTO api_keys (key_hash, customer_id, label, created_at)"
-                " VALUES (?,?,?,?)",
-                (_hash(key), customer_id, label, time.time()))
+                "INSERT INTO api_keys (key_hash, customer_id, label,"
+                " created_at, key_id, prefix, webhook_secret)"
+                " VALUES (?,?,?,?,?,?,?)",
+                (_hash(key), customer_id, label, time.time(), key_id,
+                 key[:14], secret))
             self.db.commit()
-        return key  # shown once
+        return key, key_id, secret
 
     def lookup(self, key):
         if not key:
@@ -63,6 +106,40 @@ class KeyStore:
                 "SELECT customer_id FROM api_keys WHERE key_hash=? AND active=1",
                 (_hash(key),)).fetchone()
         return row[0] if row else None
+
+    def lookup_full(self, key):
+        """-> {customer_id, key_id, webhook_secret} or None."""
+        if not key:
+            return None
+        with self._lock:
+            row = self.db.execute(
+                "SELECT customer_id, key_id, webhook_secret FROM api_keys"
+                " WHERE key_hash=? AND active=1",
+                (_hash(key),)).fetchone()
+        if not row:
+            return None
+        return {"customer_id": row[0], "key_id": row[1],
+                "webhook_secret": row[2]}
+
+    def webhook_secret_for(self, key_id):
+        """Signing secret for a key id (None for keyless/unknown)."""
+        if not key_id:
+            return None
+        with self._lock:
+            row = self.db.execute(
+                "SELECT webhook_secret FROM api_keys WHERE key_id=?",
+                (key_id,)).fetchone()
+        return row[0] if row else None
+
+    def rotate_webhook_secret(self, key_id):
+        """Replace a key's webhook secret; returns the new secret."""
+        secret = _new_secret()
+        with self._lock:
+            cur = self.db.execute(
+                "UPDATE api_keys SET webhook_secret=? WHERE key_id=?",
+                (secret, key_id))
+            self.db.commit()
+        return secret if cur.rowcount else None
 
     def revoke(self, key):
         with self._lock:
@@ -95,20 +172,25 @@ class RateLimiter:
 
 
 class SessionStore:
-    """In-memory sessions: token -> {customer_id, cookies, account, exp}."""
+    """In-memory sessions: token -> {customer_id, cookies, account,
+    session_id, webhook_secret, exp}. The webhook_secret is generated
+    per session and returned to the caller once, at creation."""
 
     def __init__(self):
         self._sessions = {}
 
     def create(self, customer_id, cookies, account):
         token = secrets.token_hex(32)
-        self._sessions[token] = {
+        session = {
             "customer_id": customer_id,
             "cookies": dict(cookies),
             "account": dict(account),
+            "session_id": "ses_" + secrets.token_hex(10),
+            "webhook_secret": _new_secret(),
             "exp": time.time() + SESSION_TTL_S,
         }
-        return token
+        self._sessions[token] = session
+        return token, session
 
     def get(self, token):
         s = self._sessions.get(token)

@@ -27,7 +27,7 @@ print(order["status"])                       # success
 order = api.buy_premium("@durov", 12)        # 3 | 6 | 12 months
 ```
 
-**No API key is needed** — your Fragment cookies are the credential (an admin-issued `api_key="mfrag_…"` may still be passed optionally). New in 0.2.0: `max_cost` price caps on buys, `callback_url` webhooks on terminal order status, `wallet_balance()`, and batch preparation via `create_queue(items)` / `get_queue(job_id)`. New in 0.2.1: `wallet_transactions(limit=20)` — your wallet's on-chain transfer history via tonapi, with Fragment payments labelled.
+**No API key is needed** — your Fragment cookies are the credential. API keys are retired: the server rejects any request that presents one (`API_KEYS_RETIRED`). Version 0.1.1 is the full-featured SDK: Stars/Premium buys with `max_cost` caps, marketplace (usernames / +888 numbers / gifts) bid/buy/transfer, Telegram Ads recharge, `callback_url` webhooks signed with your session's `webhook_secret` (verify with `verify_webhook_signature(...)`; the SDK stores the secret as `api.webhook_secret`), on-chain `wallet_balance()` / `wallet_transactions()`, and batch preparation via `create_queue(items)` / `get_queue(job_id)`.
 
 Spend limits are mandatory — the SDK refuses to operate without them, and refuses to sign any payment that fails verification (order mismatch, unpinned destination, fee above cap, expired payment).
 

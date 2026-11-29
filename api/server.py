@@ -4,8 +4,9 @@ Hosts the local-signing Fragment API designed in ../SPEC.md:
   GET  /health
   GET  /api/v1/prices                 (house session; 503 if unconfigured)
   GET  /api/v1/commission/rates
-  POST /api/v1/session                {cookies, account, api_key?} -> token
-                                      (no API key needed; keys optional)
+  POST /api/v1/session                {cookies, account} -> token +
+                                      webhook_secret (keyless only;
+                                      API keys retired)
   POST /api/v1/stars/buy              Bearer session -> {order, payment}
   POST /api/v1/premium/buy            Bearer session -> {order, payment}
   POST /api/v1/premium/check-eligibility
@@ -30,6 +31,23 @@ Hosts the local-signing Fragment API designed in ../SPEC.md:
   POST /api/v1/gifts/{slug}/bid|buy|transfer
   POST /api/v1/ads/recharge           {account, amount} -> order
 
+Phase 4 (Public Launch — simplified model, owner 2026-11-29):
+- Keyless public access is the ONLY public mode; API keys are
+  retired (session creation presenting one gets API_KEYS_RETIRED).
+  The fee is per transaction only (0.01%, inside each payment).
+- Flood guards: FLOOD_PER_IP_PER_HOUR per IP +
+  FLOOD_PER_CUSTOMER_PER_HOUR per customer -> 429
+  RATE_LIMIT_EXCEEDED (protection layer, engine/protection.py).
+  Authenticated requests are metered per customer (usage_daily) and
+  order lifecycle events go to an append-only audit log — both are
+  internal/admin visibility; there is no public usage endpoint.
+- Each session is issued a webhook_secret (returned once, in the
+  session response); webhooks for that session's orders/jobs are
+  HMAC-SHA256 signed with it (X-Fragment-Signature).
+- On startup, queue jobs left non-terminal by a previous process are
+  failed as QUEUE_INTERRUPTED (their session binding is memory-only
+  and gone) and their webhooks fired — never silently stuck.
+
 Queue preparation runs up to QUEUE_PREP_CONCURRENCY items in parallel
 per job; signing/submission stay per-order in the customer's SDK.
 
@@ -40,9 +58,11 @@ Run: FRAGMENT_API_DB=./api.db FRAGMENT_ORDERS_DB=./orders.db \
 """
 
 import hashlib
+import hmac
 import json
 import os
 import re
+import secrets
 import sys
 import threading
 import time
@@ -56,8 +76,11 @@ from auth import KeyStore, RateLimiter, SessionStore    # noqa: E402
 from fragment_client import FragmentClient, FragmentError  # noqa: E402
 from orders import OrderStore, FEE_PERCENT              # noqa: E402
 from service import FragmentService, ServiceError       # noqa: E402
+import protection                                       # noqa: E402
 import webhooks                                         # noqa: E402
 
+# Retired API-key store: kept instantiated so the historical key
+# records stay readable/migrated; nothing authenticates with it.
 KEYS = KeyStore(os.environ.get("FRAGMENT_API_DB", "api.db"))
 ORDERS = OrderStore(os.environ.get("FRAGMENT_ORDERS_DB", "orders.db"))
 SESSIONS = SessionStore()
@@ -66,9 +89,33 @@ SERVICE = FragmentService(
     fee_wallet=os.environ.get("FRAGMENT_FEE_WALLET", ""),
     fee_percent=FEE_PERCENT)
 
-# Keyless session creation limits (in-memory, per process).
-KEYLESS_BY_COOKIE = RateLimiter(limit=10, window_s=3600)
-KEYLESS_BY_IP = RateLimiter(limit=30, window_s=3600)
+# Flood guards (protection layer): per-IP and per-customer request
+# caps, enforced in _gate() (+ the per-customer check at session
+# creation, once the cookie identity is derived).
+FLOOD_BY_IP = RateLimiter(limit=protection.FLOOD_PER_IP_PER_HOUR,
+                          window_s=3600)
+FLOOD_BY_CUSTOMER = RateLimiter(
+    limit=protection.FLOOD_PER_CUSTOMER_PER_HOUR, window_s=3600)
+
+# Customer identity: HMAC-SHA256(cookie value, server secret) —
+# never a plain hash of the cookie; raw cookie values are never
+# logged anywhere. The secret comes from the fragapi service
+# environment (FRAGMENT_IDENTITY_SECRET) so it is stable across
+# restarts; rotating it changes every customer id (accepted
+# tradeoff — sessions are ephemeral). Without the env var (local
+# dev only), an ephemeral per-process secret is generated.
+IDENTITY_SECRET = os.environ.get("FRAGMENT_IDENTITY_SECRET") \
+    or secrets.token_hex(32)
+
+
+def _customer_id_for_cookie(ssid):
+    digest = hmac.new(IDENTITY_SECRET.encode(), ssid.encode(),
+                      hashlib.sha256).hexdigest()
+    return "pub_" + digest[:16]
+
+# Paths reachable without a session (not metered).
+PUBLIC_PATHS = {"/health", "/api/v1/prices", "/api/v1/prices/feed",
+                "/api/v1/commission/rates", "/api/v1/session"}
 
 # Queue jobs need their session's cookies/account at processing time;
 # cookies live in memory only, so the job -> session binding does too.
@@ -90,7 +137,7 @@ QUEUE_PREP_CONCURRENCY = 5
 # House price cache (see _prices_snapshot): short TTL refresh, stale
 # snapshots served (flagged) for up to PRICE_CACHE_MAX_STALE_S when a
 # refresh fails; with no house session the feed is simply unavailable.
-PRICE_CACHE_TTL_S = 120
+PRICE_CACHE_TTL_S = protection.PRICE_CACHE_TTL_S
 PRICE_CACHE_MAX_STALE_S = 3600
 _price_cache = {"data": None, "fetched_at": 0.0}
 _price_cache_lock = threading.Lock()
@@ -172,7 +219,9 @@ def _process_job(job):
                 amount=item.get("amount"), months=item.get("months"),
                 idempotency_key=item.get("idempotency_key"),
                 max_cost=item.get("max_cost"),
-                callback_url=item.get("callback_url"))
+                callback_url=item.get("callback_url"),
+                session_id=sess.get("session_id"),
+                webhook_secret=sess.get("webhook_secret"))
             entry.update({"status": order["status"],
                           "order_id": order["id"], "payment": payment})
         except (ServiceError, FragmentError) as e:
@@ -193,12 +242,13 @@ def _process_job(job):
     done = ORDERS.update_job(jid, status="completed",
                              results_json=json.dumps(results))
     if done and done.get("callback_url"):
+        secret = done.get("webhook_secret")
         webhooks.fire(done["callback_url"], {
             "order_id": jid, "status": "completed", "kind": "queue",
             "detail": {"results": [
                 {k: r.get(k) for k in ("product", "username", "status",
                                         "order_id", "error")}
-                for r in results]}})
+                for r in results]}}, secret=secret)
     with JOB_SESSIONS_LOCK:
         JOB_SESSIONS.pop(jid, None)
 
@@ -218,9 +268,33 @@ def queue_worker():
             time.sleep(2)
 
 
+def recover_interrupted_jobs():
+    """Startup sweep: queue jobs left non-terminal by a previous
+    process can never resume — their session (cookies) lived in that
+    process's memory only. Fail them as QUEUE_INTERRUPTED and fire
+    their webhooks so callers are never left silently stuck."""
+    try:
+        stale = ORDERS.interrupted_jobs()
+    except Exception as e:
+        print(f"[queue] recovery sweep failed: {str(e)[:160]}",
+              flush=True)
+        return
+    for job in stale:
+        done = ORDERS.update_job(job["id"], status="failed",
+                                 error="QUEUE_INTERRUPTED")
+        print(f"[queue] job {job['id']} marked QUEUE_INTERRUPTED "
+              f"(was {job['status']})", flush=True)
+        if done and done.get("callback_url"):
+            secret = done.get("webhook_secret")
+            webhooks.fire(done["callback_url"], {
+                "order_id": job["id"], "status": "failed",
+                "kind": "queue",
+                "detail": {"error": "QUEUE_INTERRUPTED"}}, secret=secret)
+
+
 def _fetch_prices():
     """Live house-session price scrape (the /prices data source)."""
-    client = FragmentClient(HOUSE_COOKIES)
+    client = FragmentClient(HOUSE_COOKIES, lane="read")
     out = {}
     for qty in (50, 100, 500, 1000):
         raw = client.stars_prices(qty)
@@ -300,9 +374,41 @@ class Handler(BaseHTTPRequestHandler):
                 .split(",")[0].strip()
                 or self.client_address[0])
 
+    def _gate(self):
+        """Protection flood guards + internal usage metering, applied
+        once per request before routing. Returns True when the
+        request may proceed; False when a 429 was already sent.
+        Per-IP guard covers every API request; the per-customer guard
+        covers authenticated requests (session creation checks it
+        itself, once the cookie identity is derived). Metering
+        (usage_daily) is internal visibility only."""
+        path = self.path.split("?", 1)[0]
+        if not path.startswith("/api/v1/"):
+            return True
+        if not FLOOD_BY_IP.allow(self._client_ip()):
+            self._send(429, err("RATE_LIMIT_EXCEEDED",
+                                "per-IP flood guard"))
+            return False
+        if path in PUBLIC_PATHS:
+            return True
+        s = self._session()
+        if not s:
+            return True
+        if not FLOOD_BY_CUSTOMER.allow(s["customer_id"]):
+            self._send(429, err("RATE_LIMIT_EXCEEDED",
+                                "per-customer flood guard"))
+            return False
+        try:
+            ORDERS.bump_usage(s["customer_id"], s.get("session_id"))
+        except Exception:
+            pass  # metering must never break the API
+        return True
+
     # ---------- routes ----------
     def do_GET(self):
         try:
+            if not self._gate():
+                return
             if self.path == "/health":
                 return self._send(200, ok(status="up"))
             if self.path == "/api/v1/commission/rates":
@@ -318,7 +424,8 @@ class Handler(BaseHTTPRequestHandler):
                 if not s:
                     return self._send(401, err("UNAUTHORIZED"))
                 return self._send(200, ok(
-                    wallet=SERVICE.wallet_balance(s["account"])))
+                    wallet=SERVICE.wallet_balance(s["customer_id"],
+                                              s["account"])))
             if self.path.split("?", 1)[0] == "/api/v1/wallet/transactions":
                 s = self._session()
                 if not s:
@@ -331,7 +438,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(400, err(
                         "VALIDATION_ERROR", "limit must be an integer"))
                 return self._send(200, ok(
-                    wallet=SERVICE.wallet_transactions(s["account"],
+                    wallet=SERVICE.wallet_transactions(s["customer_id"],
+                                                       s["account"],
                                                        limit)))
             path = self.path.split("?", 1)[0]
             m = re.fullmatch(r"/api/v1/(usernames|numbers|gifts)/search",
@@ -348,7 +456,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(401, err("UNAUTHORIZED"))
                 kind = m.group(1)[:-1]  # usernames -> username
                 return self._send(200, ok(
-                    owned=SERVICE.owned_assets(s["account"], kind)))
+                    owned=SERVICE.owned_assets(s["customer_id"],
+                                               s["account"], kind)))
             m = re.fullmatch(
                 r"/api/v1/(usernames|numbers|gifts)/([A-Za-z0-9_.\-]+)",
                 path)
@@ -359,7 +468,7 @@ class Handler(BaseHTTPRequestHandler):
                 kind = m.group(1)[:-1]
                 slug = _normalize_slug(kind, m.group(2))
                 return self._send(200, ok(item=SERVICE.marketplace_info(
-                    s["cookies"], kind, slug)))
+                    s["customer_id"], s["cookies"], kind, slug)))
             m = re.fullmatch(r"/api/v1/queue/([A-Za-z0-9_]+)", self.path)
             if m:
                 s = self._session()
@@ -386,11 +495,16 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(404, err("NOT_FOUND", self.path))
         except ServiceError as e:
             return self._send(e.http or 400, err(e.code, e.message))
+        except protection.FragmentUnavailable as e:
+            return self._send(503, err("FRAGMENT_UNAVAILABLE",
+                                       e.message))
         except FragmentError as e:
             return self._send(502, err(e.code, e.message))
 
     def do_POST(self):
         try:
+            if not self._gate():
+                return
             if self.path == "/api/v1/session":
                 return self._make_session()
             if self.path == "/api/v1/queue":
@@ -421,6 +535,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(404, err("NOT_FOUND", self.path))
         except ServiceError as e:
             return self._send(e.http or 400, err(e.code, e.message))
+        except protection.FragmentUnavailable as e:
+            return self._send(503, err("FRAGMENT_UNAVAILABLE",
+                                       e.message))
         except FragmentError as e:
             return self._send(502, err(e.code, e.message))
 
@@ -464,7 +581,8 @@ class Handler(BaseHTTPRequestHandler):
                 if q(name):
                     extra[name] = q(name)
         out = SERVICE.marketplace_search(
-            s["cookies"], plural, query=q("query") or "",
+            s["customer_id"], s["cookies"], plural,
+            query=q("query") or "",
             sort=q("sort"), filter_=q("filter"),
             offset_id=q("offset_id"), extra=extra or None)
         return self._send(200, ok(**out))
@@ -480,7 +598,9 @@ class Handler(BaseHTTPRequestHandler):
             order, payment = SERVICE.create_transfer_order(
                 s["customer_id"], s["account"], kind, slug, to_address,
                 nft_address=body.get("nft_address"),
-                callback_url=body.get("callback_url"))
+                callback_url=body.get("callback_url"),
+                session_id=s.get("session_id"),
+            webhook_secret=s.get("webhook_secret"))
             return self._send(200, ok(order=public_order(order),
                                       payment=payment))
         order, payment = SERVICE.create_marketplace_order(
@@ -488,7 +608,9 @@ class Handler(BaseHTTPRequestHandler):
             bid_ton=body.get("bid"), buy=(action == "buy"),
             idempotency_key=body.get("idempotency_key"),
             max_cost=body.get("max_cost"),
-            callback_url=body.get("callback_url"))
+            callback_url=body.get("callback_url"),
+            session_id=s.get("session_id"),
+            webhook_secret=s.get("webhook_secret"))
         return self._send(200, ok(order=public_order(order),
                                   payment=payment))
 
@@ -501,7 +623,9 @@ class Handler(BaseHTTPRequestHandler):
             body.get("account") or "", body.get("amount"),
             idempotency_key=body.get("idempotency_key"),
             max_cost=body.get("max_cost"),
-            callback_url=body.get("callback_url"))
+            callback_url=body.get("callback_url"),
+            session_id=s.get("session_id"),
+            webhook_secret=s.get("webhook_secret"))
         return self._send(200, ok(order=public_order(order),
                                   payment=payment))
 
@@ -509,26 +633,25 @@ class Handler(BaseHTTPRequestHandler):
         body = self._body()
         cookies = body.get("cookies") or {}
         account = body.get("account") or {}
-        api_key = body.get("api_key") or ""
-        if api_key:
-            customer = KEYS.lookup(api_key)
-            if not customer:
-                return self._send(401, err("INVALID_API_KEY"))
-        else:
-            # Keyless: no API key needed. The public customer id is
-            # derived from the caller's own Fragment cookie, so the
-            # session can only ever act on that cookie's account.
-            ssid = cookies.get("stel_ssid") or ""
-            if not ssid:
-                return self._send(400, err("INVALID_FRAGMENT_COOKIES",
-                                           "stel_ssid"))
-            cookie_id = hashlib.sha256(ssid.encode()).hexdigest()
-            if not KEYLESS_BY_COOKIE.allow(cookie_id) \
-                    or not KEYLESS_BY_IP.allow(self._client_ip()):
-                return self._send(429, err(
-                    "RATE_LIMIT_EXCEEDED",
-                    "keyless session creation is rate-limited"))
-            customer = "pub_" + cookie_id[:16]
+        if body.get("api_key"):
+            # API keys are retired from the public surface (owner
+            # 2026-11-29): keyless access is the only mode.
+            return self._send(401, err(
+                "API_KEYS_RETIRED",
+                "API keys are no longer accepted; open a keyless "
+                "session with your Fragment cookies instead"))
+        # Keyless: the public customer id is derived from the caller's
+        # own Fragment cookie, so the session can only ever act on
+        # that cookie's account.
+        ssid = cookies.get("stel_ssid") or ""
+        if not ssid:
+            return self._send(400, err("INVALID_FRAGMENT_COOKIES",
+                                       "stel_ssid"))
+        customer = _customer_id_for_cookie(ssid)
+        if not FLOOD_BY_CUSTOMER.allow(customer):
+            return self._send(429, err(
+                "RATE_LIMIT_EXCEEDED",
+                "per-customer flood guard"))
         missing = [k for k in ("stel_ssid", "stel_dt", "stel_token")
                    if not cookies.get(k)]
         if missing:
@@ -537,9 +660,10 @@ class Handler(BaseHTTPRequestHandler):
         if not account.get("address"):
             return self._send(400, err("INVALID_ACCOUNT",
                                        "account.address required"))
-        token = SESSIONS.create(customer, cookies, account)
-        return self._send(200, ok(session_token=token,
-                                  customer_id=customer))
+        token, session = SESSIONS.create(customer, cookies, account)
+        return self._send(200, ok(
+            session_token=token, customer_id=customer,
+            webhook_secret=session.get("webhook_secret")))
 
     def _make_queue(self):
         s = self._session()
@@ -559,8 +683,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(400, err(
                     "VALIDATION_ERROR",
                     "each item needs product (stars|premium) + username"))
+        if ORDERS.count_active_jobs(s["customer_id"]) \
+                >= protection.MAX_ACTIVE_JOBS_PER_CUSTOMER:
+            return self._send(429, err(
+                "QUEUE_FULL",
+                "too many active queue jobs for this customer"))
         job = ORDERS.create_job(s["customer_id"], items,
-                                callback_url=body.get("callback_url"))
+                                callback_url=body.get("callback_url"),
+                                session_id=s.get("session_id"),
+            webhook_secret=s.get("webhook_secret"))
         with JOB_SESSIONS_LOCK:
             JOB_SESSIONS[job["id"]] = s
         return self._send(200, ok(queue=public_job(job)))
@@ -580,7 +711,9 @@ class Handler(BaseHTTPRequestHandler):
             amount=body.get("amount"), months=body.get("months"),
             idempotency_key=body.get("idempotency_key"),
             max_cost=body.get("max_cost"),
-            callback_url=body.get("callback_url"))
+            callback_url=body.get("callback_url"),
+            session_id=s.get("session_id"),
+            webhook_secret=s.get("webhook_secret"))
         return self._send(200, ok(order=public_order(order),
                                   payment=payment))
 
@@ -589,7 +722,7 @@ class Handler(BaseHTTPRequestHandler):
         if not s:
             return self._send(401, err("UNAUTHORIZED"))
         body = self._body()
-        client = FragmentClient(s["cookies"])
+        client = FragmentClient(s["cookies"], lane="read")
         found = client.search_premium_recipient(
             body.get("username") or "", int(body.get("months") or 3))
         return self._send(200, ok(eligible=bool(found), found=found))
@@ -607,5 +740,6 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", "8796"))
+    recover_interrupted_jobs()
     threading.Thread(target=queue_worker, daemon=True).start()
     ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
