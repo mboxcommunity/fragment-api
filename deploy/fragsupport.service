@@ -1,0 +1,13 @@
+[Unit]
+Description=Fragment API support bot (@FragmentAPISupportBot)
+After=network.target
+
+[Service]
+User=ubuntu
+WorkingDirectory=/home/ubuntu/fragsupport
+ExecStart=/usr/bin/python3 -u /home/ubuntu/fragsupport/bot.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
