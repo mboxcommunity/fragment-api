@@ -1,0 +1,17 @@
+[Unit]
+Description=Fragment API server (fragment-api.mboxcommunity.org backend)
+After=network.target
+
+[Service]
+User=ubuntu
+WorkingDirectory=/home/ubuntu/fragapi/api
+Environment=PORT=8796
+Environment=FRAGMENT_API_DB=/home/ubuntu/fragapi/api.db
+Environment=FRAGMENT_ORDERS_DB=/home/ubuntu/fragapi/orders.db
+Environment=FRAGMENT_FEE_WALLET=UQC3YLJkrL4hWykTbLNfR0oGjDm95f2wBhmllW5GdItX7fTA
+ExecStart=/usr/bin/python3 -u /home/ubuntu/fragapi/api/server.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,12 @@
+[Unit]
+Description=Cloudflare quick tunnel for Fragment API (localhost:8796)
+After=network.target fragapi.service
+
+[Service]
+User=ubuntu
+ExecStart=/usr/local/bin/cloudflared tunnel --url http://localhost:8796
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
