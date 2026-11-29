@@ -311,6 +311,27 @@ class OrderStore:
             ).fetchall()
             return [dict(r) for r in rows]
 
+    def inflight_orders(self):
+        """Orders in a post-broadcast in-flight state ('submitted' /
+        'processing'). At server startup every one of them belongs
+        to a previous, dead process: the startup sweep runs before
+        the new process accepts any traffic, and 'submitted' /
+        'processing' are only ever entered synchronously inside a
+        submit request that process was handling. Their broadcast
+        may or may not have landed and the confirm outcome is
+        unknowable, so the caller moves them to 'ambiguous' (never
+        auto-retried; reconciled by order id + on-chain history).
+        'created' and 'prepared' orders are NOT included: no
+        broadcast has been attempted for them, and both states are
+        safely recoverable as-is (a prepared order can still be
+        submitted after a restart)."""
+        with self._lock:
+            rows = self.db.execute(
+                "SELECT * FROM orders WHERE status IN"
+                " ('submitted','processing') ORDER BY created_at ASC"
+            ).fetchall()
+            return [dict(r) for r in rows]
+
     def _get_locked(self, oid):
         row = self.db.execute("SELECT * FROM orders WHERE id=?",
                               (oid,)).fetchone()

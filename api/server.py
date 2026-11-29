@@ -47,6 +47,10 @@ Phase 4 (Public Launch — simplified model, owner 2026-11-29):
 - On startup, queue jobs left non-terminal by a previous process are
   failed as QUEUE_INTERRUPTED (their session binding is memory-only
   and gone) and their webhooks fired — never silently stuck.
+- On startup, orders left in 'submitted'/'processing' by a dead
+  process are swept to 'ambiguous' (CRASH_RECOVERED) and their
+  webhooks fired — a mid-submit kill can no longer strand an order
+  in-flight forever (Phase 5 §5.1 fix).
 
 Queue preparation runs up to QUEUE_PREP_CONCURRENCY items in parallel
 per job; signing/submission stay per-order in the customer's SDK.
@@ -290,6 +294,32 @@ def recover_interrupted_jobs():
                 "order_id": job["id"], "status": "failed",
                 "kind": "queue",
                 "detail": {"error": "QUEUE_INTERRUPTED"}}, secret=secret)
+
+
+def recover_inflight_orders():
+    """Startup sweep: orders left in 'submitted'/'processing' by a
+    previous process were mid-submit when it died (Phase 5 §5.1: a
+    kill bypasses submit_boc's in-process exception handling, which
+    was the only path to 'ambiguous'). The broadcast may have landed
+    and the confirm outcome is unknowable, so — exactly like an
+    in-process broadcast/confirm failure — they become 'ambiguous':
+    never auto-retried, never re-paid, reconciled by order id +
+    on-chain history. No fee is booked (fees book only on the
+    transition into 'success'). Webhooks are fired so callers learn
+    the terminal state instead of waiting on a stuck order."""
+    try:
+        stale = ORDERS.inflight_orders()
+    except Exception as e:
+        print(f"[orders] recovery sweep failed: {str(e)[:160]}",
+              flush=True)
+        return
+    for order in stale:
+        done = ORDERS.update(order["id"], status="ambiguous",
+                             error="CRASH_RECOVERED")
+        print(f"[orders] order {order['id']} marked ambiguous "
+              f"(was {order['status']}, crash recovery)", flush=True)
+        if done:
+            SERVICE._notify(done)
 
 
 def _fetch_prices():
@@ -741,5 +771,6 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", "8796"))
     recover_interrupted_jobs()
+    recover_inflight_orders()
     threading.Thread(target=queue_worker, daemon=True).start()
     ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
