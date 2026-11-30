@@ -208,6 +208,70 @@ class OrderStore:
                 "orders_total": sum(by_status.values()),
                 "fees_paid": fees}
 
+    def admin_stats(self):
+        """Cross-customer aggregates for the owner's stats page.
+        Read-only; served only through the admin-key gated route
+        (there is no public usage endpoint). Customer ids are the
+        HMAC-derived pub_ ids — no cookie material exists here."""
+        with self._lock:
+            by_status = {}
+            for status, n in self.db.execute(
+                    "SELECT status, COUNT(*) FROM orders"
+                    " GROUP BY status").fetchall():
+                by_status[status] = n
+            customers = []
+            for cid, n, first, last in self.db.execute(
+                    "SELECT customer_id, COUNT(*), MIN(created_at),"
+                    " MAX(created_at) FROM orders"
+                    " GROUP BY customer_id"
+                    " ORDER BY MAX(created_at) DESC").fetchall():
+                succ = self.db.execute(
+                    "SELECT COUNT(*) FROM orders WHERE customer_id=?"
+                    " AND status='success'", (cid,)).fetchone()[0]
+                reqs = self.db.execute(
+                    "SELECT COALESCE(SUM(requests),0) FROM usage_daily"
+                    " WHERE customer_id=?", (cid,)).fetchone()[0]
+                customers.append({
+                    "customer_id": cid, "orders": n,
+                    "successes": succ, "requests": int(reqs),
+                    "first_seen": first, "last_seen": last})
+            known = {c["customer_id"] for c in customers}
+            for cid, reqs, last_day in self.db.execute(
+                    "SELECT customer_id, SUM(requests), MAX(day)"
+                    " FROM usage_daily GROUP BY customer_id").fetchall():
+                if cid not in known:
+                    customers.append({
+                        "customer_id": cid, "orders": 0, "successes": 0,
+                        "requests": int(reqs), "first_seen": None,
+                        "last_seen": None, "last_day": last_day})
+            days = []
+            for day, reqs, custs, sessions in self.db.execute(
+                    "SELECT day, SUM(requests),"
+                    " COUNT(DISTINCT customer_id),"
+                    " COUNT(DISTINCT session_id) FROM usage_daily"
+                    " GROUP BY day ORDER BY day DESC LIMIT 14").fetchall():
+                days.append({"day": day, "requests": int(reqs),
+                             "customers": custs, "sessions": sessions})
+            fees = {}
+            for currency, total, n in self.db.execute(
+                    "SELECT currency, SUM(fee_amount), COUNT(*)"
+                    " FROM fee_ledger GROUP BY currency").fetchall():
+                fees[currency] = {"total": total, "entries": n}
+            recent = []
+            for row in self.db.execute(
+                    "SELECT id, customer_id, product, currency, status,"
+                    " cost_amount, fee_amount, created_at FROM orders"
+                    " ORDER BY created_at DESC LIMIT 10").fetchall():
+                recent.append({
+                    "id": row[0], "customer_id": row[1],
+                    "product": row[2], "currency": row[3],
+                    "status": row[4], "cost_amount": row[5],
+                    "fee_amount": row[6], "created_at": row[7]})
+        return {"orders_total": sum(by_status.values()),
+                "orders_by_status": by_status,
+                "customers": customers, "days": days,
+                "fees_booked": fees, "recent_orders": recent}
+
     def create(self, customer_id, product, username, currency,
                payment_method, amount=None, months=None,
                idempotency_key=None, callback_url=None, detail=None,

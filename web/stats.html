@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1060">
+<title>Stats — Fragment API</title>
+<meta name="description" content="Fragment API service statistics (owner only).">
+<style>
+  :root{--bg:#0d1117;--panel:#161b22;--line:#2a3138;--text:#e8edf2;--muted:#9aa7b1;--accent:#2ec4b6}
+  *{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  .wrap{max-width:1060px;margin:0 auto;padding:0 20px}
+  a{color:var(--accent);text-decoration:none} a:hover{text-decoration:underline}
+  .nav{position:sticky;top:0;background:rgba(13,17,23,.92);backdrop-filter:blur(8px);border-bottom:1px solid var(--line);z-index:10}
+  .nav-in{display:flex;justify-content:space-between;align-items:center;padding:14px 0}
+  .nav nav a{margin-left:22px;font-size:15px}
+  .nav .cta{border:1px solid var(--accent);border-radius:8px;padding:6px 14px;margin-left:22px}
+  @media(max-width:640px){
+    .logo{font-size:17px;white-space:nowrap}
+    .nav nav a{margin-left:13px;font-size:14px}
+    .nav .cta{display:none}
+  }
+  header{padding:28px 0 4px;display:flex;justify-content:space-between;align-items:center}
+  .logo{font-weight:800;font-size:20px} .logo span{color:var(--accent)}
+  nav a{color:var(--muted);text-decoration:none;margin-left:18px;font-size:15px}
+  nav a:hover{color:var(--accent)}
+  h1{font-size:32px;margin:26px 0 6px} h2{font-size:23px;margin:38px 0 10px;padding-top:26px;border-top:1px solid var(--line)}
+  h3{margin:22px 0 6px;font-size:17px}
+  p,li{color:var(--muted)} b,strong{color:var(--text)}
+  code,pre{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+  code{color:var(--accent);font-size:.92em}
+  pre{background:#0a0e13;border:1px solid var(--line);border-radius:10px;padding:16px;overflow:auto;font-size:13.5px;color:#c9e7e2;max-width:100%}
+  table{display:block;overflow-x:auto;max-width:100%}
+  table{width:100%;border-collapse:collapse;font-size:14.5px;margin:10px 0}
+  th,td{border-bottom:1px solid var(--line);padding:9px 8px;text-align:left;vertical-align:top}
+  th{color:var(--text)} td{color:var(--muted)} td code{white-space:nowrap}
+  .method{display:inline-block;min-width:52px;font-weight:700;color:var(--accent)}
+  footer{padding:36px 0 48px;color:var(--muted);font-size:14px;border-top:1px solid var(--line);margin-top:40px}
+  a{color:var(--accent)}
+  /* mobile fixes (2026-11-29): nav scrolls sideways instead of overflowing the page */
+  body{overflow-x:clip}
+  .nav nav{display:flex;align-items:center;min-width:0}
+  .nav nav a{flex-shrink:0}
+  @media(max-width:640px){
+    .wrap{padding:0 16px}
+    .nav-in{flex-wrap:wrap;gap:4px 12px;padding:10px 0}
+    .nav nav{width:100%;overflow-x:auto;white-space:nowrap;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+    .nav nav::-webkit-scrollbar{display:none}
+    .nav nav a{margin-left:0;margin-right:16px}
+    pre{white-space:pre;overflow-wrap:normal;overflow:auto;font-size:12.5px}
+    h1{font-size:28px}
+  }
+  /* mobile compact pass (2026-11-29): denser layout, closer to the desktop proportions */
+  @media(max-width:640px){
+    body{font-size:15px}
+    h1{font-size:26px}
+    h2{font-size:20px;margin:28px 0 8px;padding-top:20px}
+    h3{font-size:16px}
+  }
+  .pkgs{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:36px 0 0}
+  .pkg{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px 12px;text-align:center;display:block}
+  .pkg:hover{border-color:var(--accent);text-decoration:none}
+  .pkg svg{width:30px;height:30px}
+  .pkg .n{font-weight:700;font-size:14.5px;margin-top:8px;color:var(--text)}
+  .pkg .c{font-size:12px;color:var(--muted);margin-top:2px}
+
+  .cards{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:18px 0}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px}
+  .card .n{font-size:26px;font-weight:800;color:var(--text)}
+  .card .c{font-size:13px;color:var(--muted);margin-top:2px}
+  .keyrow{display:flex;gap:10px;margin:16px 0;max-width:560px}
+  .keyrow input{flex:1;background:#0a0e13;border:1px solid var(--line);border-radius:8px;color:var(--text);padding:10px 12px;font-size:15px}
+  .keyrow button,.ghost{background:transparent;border:1px solid var(--accent);color:var(--accent);border-radius:8px;padding:10px 18px;font-size:15px;cursor:pointer}
+  .ghost{border-color:var(--line);color:var(--muted);padding:6px 12px;font-size:13.5px}
+  .chip{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:2px 10px;margin:0 6px 6px 0;font-size:13.5px;color:var(--muted)}
+  .chip b{color:var(--text)}
+  #err{color:#ff7b72;min-height:24px}
+  .hidden{display:none}
+</style>
+</head>
+<body>
+<div class="nav"><div class="wrap nav-in">
+  <div class="logo">Fragment <span>API</span></div>
+  <nav><a href="/">Home</a><a href="/docs">Docs</a><a href="/sdk">SDK</a><a href="https://t.me/PICKEY0">Support</a></nav>
+</div></div>
+<div class="wrap">
+
+  <h1>Service Stats</h1>
+  <p>Owner only. Enter the admin key to load live usage data — who is
+  using the API, how many orders, and what fees were booked. Times are
+  shown in Asia/Yangon; daily rows are UTC days.</p>
+
+  <div class="keyrow" id="keyrow">
+    <input type="password" id="key" placeholder="Admin key (fadm_…)" autocomplete="off">
+    <button id="load">Load stats</button>
+  </div>
+  <p id="err"></p>
+
+  <div id="stats" class="hidden">
+    <div class="cards">
+      <div class="card"><div class="n" id="c-customers">–</div><div class="c">Customers seen</div></div>
+      <div class="card"><div class="n" id="c-orders">–</div><div class="c">Orders total</div></div>
+      <div class="card"><div class="n" id="c-success">–</div><div class="c">Successful orders</div></div>
+      <div class="card"><div class="n" id="c-requests">–</div><div class="c">API requests (14 days)</div></div>
+    </div>
+    <p><button class="ghost" id="refresh">Refresh</button>
+       <button class="ghost" id="forget">Forget key on this device</button></p>
+
+    <h2>Orders by status</h2>
+    <p id="by-status"></p>
+
+    <h2>Fees booked</h2>
+    <p id="fees"></p>
+
+    <h2>Customers</h2>
+    <table><thead><tr><th>Customer</th><th>Orders</th><th>Success</th><th>Requests</th><th>First seen</th><th>Last seen</th></tr></thead>
+    <tbody id="customers"></tbody></table>
+
+    <h2>Daily usage (UTC)</h2>
+    <table><thead><tr><th>Day</th><th>Requests</th><th>Customers</th><th>Sessions</th></tr></thead>
+    <tbody id="days"></tbody></table>
+
+    <h2>Recent orders</h2>
+    <table><thead><tr><th>Order</th><th>Customer</th><th>Product</th><th>Currency</th><th>Status</th><th>Cost</th><th>When</th></tr></thead>
+    <tbody id="recent"></tbody></table>
+  </div>
+
+<script>
+const API = "https://fragment-api.mboxcommunity.org/api/v1/admin/stats";
+const $ = id => document.getElementById(id);
+function fmtTime(ts) {
+  if (!ts) return "–";
+  return new Date(ts * 1000).toLocaleString("en-GB", { timeZone: "Asia/Yangon", hour12: false });
+}
+function fmtAmt(v, cur) {
+  if (v === null || v === undefined) return "–";
+  if (cur === "TON") return (v / 1e9).toFixed(4).replace(/0+$/, "").replace(/\.$/, "") + " TON";
+  if (cur === "USDT") return (v / 1e6).toFixed(2) + " USDT";
+  return String(v);
+}
+async function load() {
+  const key = $("key").value.trim() || sessionStorage.getItem("fadm_key") || "";
+  if (!key) { $("err").textContent = "Enter the admin key first."; return; }
+  $("err").textContent = "Loading…";
+  try {
+    const r = await fetch(API, { headers: { "Authorization": "Bearer " + key } });
+    const d = await r.json();
+    if (!r.ok || !d.success) throw new Error(d.error && d.error.message || ("HTTP " + r.status));
+    sessionStorage.setItem("fadm_key", key);
+    render(d.stats);
+    $("err").textContent = "";
+  } catch (e) {
+    $("err").textContent = "Could not load stats: " + e.message;
+  }
+}
+function render(s) {
+  $("stats").classList.remove("hidden");
+  $("c-customers").textContent = s.customers.length;
+  $("c-orders").textContent = s.orders_total;
+  $("c-success").textContent = s.orders_by_status.success || 0;
+  $("c-requests").textContent = s.days.reduce((a, d) => a + d.requests, 0);
+  $("by-status").innerHTML = Object.keys(s.orders_by_status).sort()
+    .map(k => '<span class="chip">' + k + ": <b>" + s.orders_by_status[k] + "</b></span>").join("");
+  const fees = Object.keys(s.fees_booked);
+  $("fees").innerHTML = fees.length
+    ? fees.map(c => '<span class="chip">' + c + ": <b>" + fmtAmt(s.fees_booked[c].total, c) + "</b> (" + s.fees_booked[c].entries + " entries)</span>").join("")
+    : "No fees booked yet.";
+  $("customers").innerHTML = s.customers.map(c =>
+    "<tr><td><code>" + c.customer_id + "</code></td><td>" + c.orders + "</td><td>" + c.successes +
+    "</td><td>" + c.requests + "</td><td>" + fmtTime(c.first_seen) + "</td><td>" + fmtTime(c.last_seen) + "</td></tr>").join("");
+  $("days").innerHTML = s.days.map(d =>
+    "<tr><td>" + d.day + "</td><td>" + d.requests + "</td><td>" + d.customers + "</td><td>" + d.sessions + "</td></tr>").join("");
+  $("recent").innerHTML = s.recent_orders.map(o =>
+    "<tr><td><code>" + o.id.slice(0, 13) + "…</code></td><td><code>" + o.customer_id.slice(0, 13) +
+    "…</code></td><td>" + o.product + "</td><td>" + o.currency + "</td><td>" + o.status +
+    "</td><td>" + fmtAmt(o.cost_amount, o.currency) + "</td><td>" + fmtTime(o.created_at) + "</td></tr>").join("");
+}
+$("load").onclick = load;
+$("key").addEventListener("keydown", e => { if (e.key === "Enter") load(); });
+$("refresh").onclick = load;
+$("forget").onclick = () => { sessionStorage.removeItem("fadm_key"); $("key").value = ""; $("stats").classList.add("hidden"); };
+if (sessionStorage.getItem("fadm_key")) { $("key").value = sessionStorage.getItem("fadm_key"); load(); }
+</script>
+<footer>© 2026 MBOX Community. All rights reserved. Fragment API by MBOX Community. Independent service — not affiliated with Telegram or Fragment. · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></footer>
+</div>
+</body>
+</html>

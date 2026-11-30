@@ -117,6 +117,12 @@ def _customer_id_for_cookie(ssid):
                       hashlib.sha256).hexdigest()
     return "pub_" + digest[:16]
 
+
+# Owner-only stats gate: the key comes from the fragapi service
+# environment (FRAGMENT_ADMIN_KEY) and is never committed or
+# logged. When unset, the admin route does not exist (404).
+ADMIN_KEY = os.environ.get("FRAGMENT_ADMIN_KEY", "")
+
 # Paths reachable without a session (not metered).
 PUBLIC_PATHS = {"/health", "/api/v1/prices", "/api/v1/prices/feed",
                 "/api/v1/commission/rates", "/api/v1/session"}
@@ -445,6 +451,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if self.path == "/health":
                 return self._send(200, ok(status="up"))
+            if self.path == "/api/v1/admin/stats":
+                return self._admin_stats()
             if self.path == "/api/v1/commission/rates":
                 return self._send(200, ok(
                     kyc_percent=FEE_PERCENT, no_kyc=None,
@@ -576,6 +584,26 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(502, err(e.code, e.message))
 
     # ---------- handlers ----------
+    def _admin_stats(self):
+        """Owner-only usage visibility (see OrderStore.admin_stats).
+        The key is compared in constant time and the route 404s
+        when no key is configured, so its existence is not
+        advertised to unauthenticated callers."""
+        if not ADMIN_KEY:
+            return self._send(404, err("NOT_FOUND"))
+        given = self.headers.get("X-Admin-Key") or ""
+        if not given:
+            # The stats page sends the key as a Bearer token (the
+            # public proxy's CORS allow-list already covers the
+            # Authorization header; X-Admin-Key is for direct use).
+            auth = self.headers.get("Authorization") or ""
+            if auth.startswith("Bearer "):
+                given = auth[len("Bearer "):]
+        if not hmac.compare_digest(given, ADMIN_KEY):
+            return self._send(401, err("UNAUTHORIZED",
+                                       "admin key required"))
+        return self._send(200, ok(stats=ORDERS.admin_stats()))
+
     def _prices(self):
         snap = _prices_snapshot()
         if snap is None:

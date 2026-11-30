@@ -5,6 +5,7 @@ const DOCS_B64 = "__DOCS_B64__";
 const SDK_B64 = "__SDK_B64__";
 const PRIVACY_B64 = "__PRIVACY_B64__";
 const TERMS_B64 = "__TERMS_B64__";
+const STATS_B64 = "__STATS_B64__";
 
 function page(b64) {
   const bin = atob(b64);
@@ -37,6 +38,9 @@ export default {
     if (url.pathname === "/terms.html") {
       return Response.redirect(url.origin + "/terms", 301);
     }
+    if (url.pathname === "/stats.html") {
+      return Response.redirect(url.origin + "/stats", 301);
+    }
     if (url.pathname === "/") {
       return page(INDEX_B64);
     }
@@ -51,6 +55,9 @@ export default {
     }
     if (url.pathname === "/terms") {
       return page(TERMS_B64);
+    }
+    if (url.pathname === "/stats") {
+      return page(STATS_B64);
     }
     return new Response("Not found", { status: 404 });
   },

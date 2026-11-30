@@ -9,6 +9,8 @@ Environment=PORT=8796
 Environment=FRAGMENT_API_DB=/home/ubuntu/fragapi/api.db
 Environment=FRAGMENT_ORDERS_DB=/home/ubuntu/fragapi/orders.db
 Environment=FRAGMENT_FEE_WALLET=UQC3YLJkrL4hWykTbLNfR0oGjDm95f2wBhmllW5GdItX7fTA
+# Owner stats gate — set the real value on the host only, never commit it:
+# Environment=FRAGMENT_ADMIN_KEY=<host-only>
 ExecStart=/usr/bin/python3 -u /home/ubuntu/fragapi/api/server.py
 Restart=always
 RestartSec=5
