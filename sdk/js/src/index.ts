@@ -23,7 +23,7 @@
  * webhook deliveries.
  */
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { Address, Cell, WalletContractV4, WalletContractV5R1, beginCell, internal } from "@ton/ton";
+import { Address, Cell, WalletContractV4, WalletContractV5R1, beginCell, external, internal, storeMessage } from "@ton/ton";
 import { mnemonicToPrivateKey } from "@ton/crypto";
 import {
   MAX_SIGNED_TTL_S,
@@ -509,14 +509,19 @@ export class FragmentAPI {
     }));
     // V4/V5R1 createTransfer signatures differ in the .d.ts union;
     // the runtime call is identical for both (as in ton_helper.mjs).
-    const transfer = (this.ctx.wallet as any).createTransfer({
+    const body = (this.ctx.wallet as any).createTransfer({
       seqno,
       secretKey: this.ctx.secretKey,
       messages,
       sendMode: 3,
       timeout: validUntil,
     });
-    const boc = transfer.toBoc().toString("base64");
+    // createTransfer returns the signed BODY cell only; wrap it in an
+    // external message before broadcast (without the wrap, tonapi
+    // rejects the BoC: 406 "cannot apply external message").
+    const msg = external({ to: this.ctx.wallet.address, body });
+    const boc = beginCell().store(storeMessage(msg)).endCell()
+      .toBoc().toString("base64");
     const out = await this.call(
       "POST", `/api/v1/orders/${order.id}/submit`, { boc }, true);
     return FragmentAPI.unwrap(out, "order");

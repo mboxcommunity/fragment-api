@@ -34,7 +34,7 @@ if (!ton) {
   process.exit(1);
 }
 
-const { WalletContractV4, WalletContractV5R1, internal, external, Address, Cell, beginCell } = ton;
+const { WalletContractV4, WalletContractV5R1, internal, external, storeMessage, Address, Cell, beginCell } = ton;
 const { mnemonicToPrivateKey } = crypto;
 
 async function walletFromSeed(seed, walletType) {
@@ -82,14 +82,20 @@ async function main() {
       body: m.payload ? Cell.fromBase64(m.payload) : undefined,
       init: m.stateInit ? Cell.fromBase64(m.stateInit) : undefined,
     }));
-    const transfer = wallet.createTransfer({
+    const body = wallet.createTransfer({
       seqno: input.seqno,
       secretKey: keyPair.secretKey,
       messages,
       sendMode: 3,
       timeout: input.valid_until,
     });
-    console.log(JSON.stringify({ boc: transfer.toBoc().toString("base64") }));
+    // createTransfer returns the signed BODY cell only; it must be
+    // wrapped in an external message before broadcast. (Found live
+    // 2026-11-30: without the wrap, tonapi rejects the BoC with
+    // 406 "cannot apply external message to current state".)
+    const msg = external({ to: wallet.address, body });
+    const cell = beginCell().store(storeMessage(msg)).endCell();
+    console.log(JSON.stringify({ boc: cell.toBoc().toString("base64") }));
     return;
   }
   console.error(JSON.stringify({ error: "UNKNOWN_COMMAND" }));

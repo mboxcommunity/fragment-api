@@ -135,8 +135,12 @@ if os.environ.get("FRAGMENT_HOUSE_COOKIES"):
 
 # Per-job parallelism for queue PREPARATION only (Fragment payment
 # preparation calls). Signing + submission stay per-order in the SDK —
-# a wallet's transaction sequence is never parallelized.
-QUEUE_PREP_CONCURRENCY = 5
+# a wallet's transaction sequence is never parallelized. Capped at
+# the protection layer's per-customer purchase lane: preparation
+# rides that lane, and running more preparations than the lane
+# holds made the excess items fail CONCURRENCY_LIMIT after the
+# lane's wait (Phase 5 test §5.2: 5 of 100 items dropped at 5).
+QUEUE_PREP_CONCURRENCY = protection.PURCHASE_CONCURRENCY_PER_CUSTOMER
 
 # House price cache (see _prices_snapshot): short TTL refresh, stale
 # snapshots served (flagged) for up to PRICE_CACHE_MAX_STALE_S when a

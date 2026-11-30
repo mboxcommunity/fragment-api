@@ -194,6 +194,34 @@ def _require_fragment_up():
                            http=503)
 
 
+def _jetton_amount(payload_b64):
+    """Jetton amount (smallest units) inside a TEP-74 transfer
+    payload. For USDT orders this — not the message's attached
+    TON value, which is jetton gas money — is the purchase
+    principal the fee and the recorded cost must be based on.
+    Fragment delivers payloads as UNPADDED BASE64URL (TON
+    Connect convention): normalize before decoding, or a
+    standard decoder silently garbles/truncates the cell."""
+    if not payload_b64:
+        raise ServiceError("VALIDATION_ERROR",
+                           "USDT payment carries no jetton payload")
+    boc = payload_b64.replace("-", "+").replace("_", "/")
+    boc += "=" * (-len(boc) % 4)
+    try:
+        s = toncell.Slice(toncell.from_boc(boc))
+        if s.read_uint(32) != 0x0F8A7EA5:
+            raise ServiceError(
+                "VALIDATION_ERROR",
+                "USDT payload is not a jetton transfer")
+        s.read_uint(64)  # query id
+        return s.read_coins()
+    except ServiceError:
+        raise
+    except Exception:
+        raise ServiceError("VALIDATION_ERROR",
+                           "USDT payload is not parseable")
+
+
 def _roles_from_fragment_tx(link, currency):
     """Convert Fragment's TON Connect transaction into our message list
     with roles. Fragment's messages are passed through verbatim."""
@@ -300,6 +328,14 @@ class FragmentService:
 
         messages = _roles_from_fragment_tx(link, currency)
         frag_total = sum(int(m["amount"]) for m in messages)
+        if currency == "USDT":
+            # The message amount is the attached TON (jetton gas),
+            # NOT the price — the USDT principal lives inside the
+            # jetton payload. Basing the fee on the message amount
+            # accrued 0.01% of 0.05 TON in USDT units (5,000 micro
+            # instead of 75 on a 0.75 USDT order) — found live
+            # 2026-11-30; the recorded cost was wrong the same way.
+            frag_total = _jetton_amount(messages[0].get("payload"))
         fee = fee_for(frag_total, self.fee_percent) \
             if self.fee_percent is not None else fee_for(frag_total)
         if currency == "TON" and fee > 0:
@@ -336,7 +372,10 @@ class FragmentService:
             max_ton_per_order=10**15, max_usdt_per_order=10**12) \
             if currency == "TON" else None
 
-        order = self.store.set_prepared(order["id"], req_id, payment)
+        order = self.store.set_prepared(
+            order["id"], req_id, payment,
+            cost_amount=frag_total if currency == "USDT" else None,
+            fee_amount=fee if currency == "USDT" else None)
         return order, payment
 
     # ---------- marketplace reads ----------

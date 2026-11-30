@@ -371,15 +371,24 @@ class OrderStore:
             self.db.commit()
             return order
 
-    def set_prepared(self, oid, req_id, payment):
+    def set_prepared(self, oid, req_id, payment, cost_amount=None,
+                     fee_amount=None):
+        # USDT orders pass cost/fee explicitly: their cost is the
+        # jetton amount inside the payload (the message amount is
+        # attached TON) and their fee is ledger-accrued, so neither
+        # can be derived from the message list here.
+        if cost_amount is None:
+            cost_amount = sum(int(m.get("amount") or 0)
+                              for m in payment.get("messages", [])
+                              if m.get("role") == "fragment")
+        if fee_amount is None:
+            fee_amount = sum(int(m.get("amount") or 0)
+                             for m in payment.get("messages", [])
+                             if m.get("role") == "fee")
         return self.update(oid, req_id=req_id, status="prepared",
                            payment_json=json.dumps(payment),
-                           cost_amount=sum(int(m.get("amount") or 0)
-                                           for m in payment.get("messages", [])
-                                           if m.get("role") == "fragment"),
-                           fee_amount=sum(int(m.get("amount") or 0)
-                                          for m in payment.get("messages", [])
-                                          if m.get("role") == "fee"))
+                           cost_amount=cost_amount,
+                           fee_amount=fee_amount)
 
     def mark_success(self, oid):
         with self._lock:

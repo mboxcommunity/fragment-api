@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fragment-api-sdk"
-version = "0.1.1"
+version = "0.1.2"
 description = "Fragment API Python SDK — Telegram Stars & Premium with local signing (your seed never leaves your server)"
 readme = "README.md"
 requires-python = ">=3.10"
