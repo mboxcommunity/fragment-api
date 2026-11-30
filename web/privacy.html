@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1060">
+<title>Privacy Policy — Fragment API</title>
+<meta name="description" content="Fragment API privacy policy: what the service receives, what it never receives (wallet seeds), and how Fragment cookies and order records are handled.">
+<style>
+  :root{--bg:#0d1117;--panel:#161b22;--line:#2a3138;--text:#e8edf2;--muted:#9aa7b1;--accent:#2ec4b6}
+  *{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  .wrap{max-width:1060px;margin:0 auto;padding:0 20px}
+  a{color:var(--accent);text-decoration:none} a:hover{text-decoration:underline}
+  .nav{position:sticky;top:0;background:rgba(13,17,23,.92);backdrop-filter:blur(8px);border-bottom:1px solid var(--line);z-index:10}
+  .nav-in{display:flex;justify-content:space-between;align-items:center;padding:14px 0}
+  .nav nav a{margin-left:22px;font-size:15px}
+  .nav .cta{border:1px solid var(--accent);border-radius:8px;padding:6px 14px;margin-left:22px}
+  @media(max-width:640px){
+    .logo{font-size:17px;white-space:nowrap}
+    .nav nav a{margin-left:13px;font-size:14px}
+    .nav .cta{display:none}
+  }
+  header{padding:28px 0 4px;display:flex;justify-content:space-between;align-items:center}
+  .logo{font-weight:800;font-size:20px} .logo span{color:var(--accent)}
+  nav a{color:var(--muted);text-decoration:none;margin-left:18px;font-size:15px}
+  nav a:hover{color:var(--accent)}
+  h1{font-size:32px;margin:26px 0 6px} h2{font-size:23px;margin:38px 0 10px;padding-top:26px;border-top:1px solid var(--line)}
+  h3{margin:22px 0 6px;font-size:17px}
+  p,li{color:var(--muted)} b,strong{color:var(--text)}
+  code,pre{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+  code{color:var(--accent);font-size:.92em}
+  pre{background:#0a0e13;border:1px solid var(--line);border-radius:10px;padding:16px;overflow:auto;font-size:13.5px;color:#c9e7e2;max-width:100%}
+  table{display:block;overflow-x:auto;max-width:100%}
+  table{width:100%;border-collapse:collapse;font-size:14.5px;margin:10px 0}
+  th,td{border-bottom:1px solid var(--line);padding:9px 8px;text-align:left;vertical-align:top}
+  th{color:var(--text)} td{color:var(--muted)} td code{white-space:nowrap}
+  .method{display:inline-block;min-width:52px;font-weight:700;color:var(--accent)}
+  footer{padding:36px 0 48px;color:var(--muted);font-size:14px;border-top:1px solid var(--line);margin-top:40px}
+  a{color:var(--accent)}
+  /* mobile fixes (2026-11-29): nav scrolls sideways instead of overflowing the page */
+  body{overflow-x:clip}
+  .nav nav{display:flex;align-items:center;min-width:0}
+  .nav nav a{flex-shrink:0}
+  @media(max-width:640px){
+    .wrap{padding:0 16px}
+    .nav-in{flex-wrap:wrap;gap:4px 12px;padding:10px 0}
+    .nav nav{width:100%;overflow-x:auto;white-space:nowrap;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+    .nav nav::-webkit-scrollbar{display:none}
+    .nav nav a{margin-left:0;margin-right:16px}
+    pre{white-space:pre;overflow-wrap:normal;overflow:auto;font-size:12.5px}
+    h1{font-size:28px}
+  }
+  /* mobile compact pass (2026-11-29): denser layout, closer to the desktop proportions */
+  @media(max-width:640px){
+    body{font-size:15px}
+    h1{font-size:26px}
+    h2{font-size:20px;margin:28px 0 8px;padding-top:20px}
+    h3{font-size:16px}
+  }
+  .pkgs{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:36px 0 0}
+  .pkg{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px 12px;text-align:center;display:block}
+  .pkg:hover{border-color:var(--accent);text-decoration:none}
+  .pkg svg{width:30px;height:30px}
+  .pkg .n{font-weight:700;font-size:14.5px;margin-top:8px;color:var(--text)}
+  .pkg .c{font-size:12px;color:var(--muted);margin-top:2px}
+</style>
+</head>
+<body>
+<div class="nav"><div class="wrap nav-in">
+  <div class="logo">Fragment <span>API</span></div>
+  <nav><a href="/">Home</a><a href="/docs">Docs</a><a href="/sdk">SDK</a><a href="https://t.me/PICKEY0">Support</a></nav>
+</div></div>
+<div class="wrap">
+
+  <h1>Privacy Policy</h1>
+  <p>Effective date: 30 November 2026 · Last updated: 30 November 2026</p>
+
+  <h2>1. Introduction</h2>
+  <p>Fragment API is operated by <b>MBOX Community</b> ("we", "us", or "the Service"). This Privacy Policy explains what information we collect and process when you use Fragment API, how that information is used and stored, and what choices are available to you.</p>
+  <p>Fragment API is an independent service and is not affiliated with, endorsed by, or operated by Telegram, Fragment, or TON.</p>
+
+  <h2>2. Information we collect</h2>
+  <h3>2.1 Fragment session credentials</h3>
+  <p>To establish a session, you provide the following Fragment session cookies: <code>stel_ssid</code>, <code>stel_dt</code>, <code>stel_token</code>. These credentials are processed to establish and operate your Fragment API session.</p>
+  <h3>2.2 Public TON wallet information</h3>
+  <p>We process publicly available wallet information required to prepare and verify transactions, including your wallet address, public key, and wallet StateInit. We do not request or collect your wallet seed phrase, mnemonic phrase, or private keys.</p>
+  <h3>2.3 Order information</h3>
+  <p>When you submit an order, we process information necessary to execute and track that order, including: product and service type; recipient username; purchase amounts and payment currency; relevant wallet addresses; an optional webhook URL (<code>callback_url</code>); the transaction hash, when submitted; and the order status and associated service fees.</p>
+  <h3>2.4 Operational information</h3>
+  <p>We also process limited operational information necessary to operate, maintain, and protect the Service, such as technical logs and system data required for security and troubleshooting.</p>
+
+  <h2>3. Information we never collect</h2>
+  <p>We do not request, receive, or store: wallet seed phrases; mnemonic phrases; wallet private keys. No Fragment API endpoint is designed to accept these credentials.</p>
+  <p>Payment transactions are prepared by the Service and verified and signed locally by your SDK on your own device. The Service does not hold your wallet's private keys and has no direct authority to sign transactions on your behalf.</p>
+
+  <h2>4. How Fragment cookies are stored</h2>
+  <p>Fragment session cookies are held <b>in server memory only</b> for the lifetime of the associated session, and are not stored in a persistent database. We do not write these cookies to persistent storage or include them in application logs.</p>
+  <p>Customer identity is derived using <b>HMAC-SHA256</b> with a server-side secret. This produces a pseudonymous customer identity without storing the original cookies in a database. The HMAC secret is kept separately from customer records and is not disclosed to users or third parties.</p>
+  <p>Rotating your Fragment cookies changes the derived customer identity, and sessions based on the old cookies must be re-established.</p>
+
+  <h2>5. Order records and retention</h2>
+  <p>We retain order information for as long as reasonably necessary to: display order status; reconcile uncertain or ambiguous transactions; maintain accurate transaction and fee records; investigate technical issues and prevent abuse; and comply with applicable legal obligations. Order records may include product details, amounts, status, wallet addresses, transaction hashes, and service fees.</p>
+  <p>Operational logs are retained only for the period reasonably necessary for security, troubleshooting, and operational purposes.</p>
+  <p>Public TON blockchain transactions are independently recorded by the blockchain network. These records cannot be altered or deleted by us.</p>
+
+  <h2>6. How we use information</h2>
+  <p>We use the information described in this Policy to: establish and maintain Fragment API sessions; prepare and process purchase requests; verify transaction information; monitor order status; deliver order notifications through optional webhooks; maintain internal accounting and operational records; detect abuse, fraud, and security threats; respond to support requests; and meet applicable legal requirements. We do not use customer information for unrelated marketing purposes.</p>
+
+  <h2>7. Sharing of information</h2>
+  <p>We do not sell your personal information or share it for third-party marketing. Information may be transmitted to the following services when necessary to fulfil your request:</p>
+  <ul>
+    <li><b>Fragment</b> — to prepare and process purchases under your own Fragment account.</li>
+    <li><b>TON Network</b> — to broadcast signed transactions and retrieve public blockchain information.</li>
+    <li><b>tonapi</b> — to retrieve wallet balances, transaction information, and relevant on-chain state.</li>
+    <li><b>Your webhook endpoint</b> — if you configure a webhook, relevant order events may be delivered to the URL you provide.</li>
+  </ul>
+  <p>We may also disclose information where required by applicable law or a valid legal request.</p>
+
+  <h2>8. Security</h2>
+  <p>We implement technical and operational safeguards designed to protect information processed by the Service, including: in-memory handling of Fragment session cookies; HMAC-SHA256 pseudonymous customer identification; separation of session credentials from order records; local wallet transaction signing; transaction verification and reconciliation; and access controls and operational monitoring. No online service can guarantee absolute security. We continuously review and improve our safeguards.</p>
+
+  <h2>9. Your choices and rights</h2>
+  <p>You may terminate the Service's access to your Fragment account by signing out of Fragment or rotating your Fragment cookies. Sessions expire automatically within 24 hours at most.</p>
+  <p>You may contact us to: ask what order information we retain; request correction of inaccurate records where applicable; and request deletion of eligible order records, subject to legal, accounting, security, and legitimate operational requirements. Information already recorded on the public TON blockchain cannot be removed by us.</p>
+
+  <h2>10. Third-party services</h2>
+  <p>Fragment API depends on independent third-party systems, including Fragment, the TON network, and tonapi. Their privacy practices, availability, security, and operational policies are governed by their respective terms and policies. We are not responsible for the independent privacy practices of these third-party services.</p>
+
+  <h2>11. Changes to this policy</h2>
+  <p>We may update this Privacy Policy when our services, technical architecture, or legal obligations change. The updated version will be published on this page with a revised effective date. Your continued use of the Service after an update constitutes acceptance only to the extent permitted by applicable law.</p>
+
+  <h2>12. Contact</h2>
+  <p>For privacy-related questions, data requests, or other concerns:<br>
+  Operator: MBOX Community<br>
+  Support: <a href="https://t.me/PICKEY0">Support on Telegram</a></p>
+
+<footer>© 2026 MBOX Community. All rights reserved. Fragment API by MBOX Community. Independent service — not affiliated with Telegram or Fragment. · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></footer>
+</div>
+</body>
+</html>

@@ -13,8 +13,7 @@ checklist) passes. It is never transmitted.
 ## Install
 
 ```bash
-npm install fragment-api-sdk   # not yet published to npm — for now,
-                               # use from this repo: npm install ./sdk/js
+npm install fragment-api-sdk
 ```
 
 Requires Node 18+. Build from source: `npm install && npm run build`.

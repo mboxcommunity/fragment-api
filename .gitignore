@@ -12,3 +12,6 @@ build/
 support-bot/token.txt
 web/.cf-curlrc
 node_modules/
+.npm_token
+.npm-cli/
+.venv-twine/

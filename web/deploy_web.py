@@ -36,11 +36,14 @@ def main():
     src = open(os.path.join(HERE, "worker.js")).read()
     for name, token_ in (("index.html", "__INDEX_B64__"),
                          ("docs.html", "__DOCS_B64__"),
-                         ("sdk.html", "__SDK_B64__")):
+                         ("sdk.html", "__SDK_B64__"),
+                         ("privacy.html", "__PRIVACY_B64__"),
+                         ("terms.html", "__TERMS_B64__")):
         raw = open(os.path.join(HERE, name), "rb").read()
         src = src.replace(token_, base64.b64encode(raw).decode())
     assert "__INDEX_B64__" not in src and "__DOCS_B64__" not in src \
-        and "__SDK_B64__" not in src
+        and "__SDK_B64__" not in src and "__PRIVACY_B64__" not in src \
+        and "__TERMS_B64__" not in src
 
     meta = {"main_module": "worker.js", "compatibility_date": "2024-11-01"}
     os.makedirs("/tmp/fw", exist_ok=True)

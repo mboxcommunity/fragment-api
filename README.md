@@ -1,4 +1,4 @@
-# Fragment API — Telegram Stars, Premium, collectibles & Ads, without your seed
+# Fragment API — Telegram Stars, Premium, collectibles & Ads — your seed stays on your server
 
 An independent Fragment purchasing API with **local signing**: our server
 prepares the payment, your SDK verifies it and signs it **on your machine**.
@@ -91,7 +91,7 @@ methods mirroring the Python surface).
 
 ## Security model
 
-- Seed-free by design; cookies are session tokens (revocable, cannot move
+- Local signing by design; cookies are session tokens (revocable, cannot move
   funds on their own) and are held in server memory only.
 - Fragment + fee addresses are **pinned in the SDK release** — a server
   can never rename them at runtime.

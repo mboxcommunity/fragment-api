@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1060">
+<title>Terms of Service — Fragment API</title>
+<meta name="description" content="Fragment API terms of service: local signing and no custody, the flat 0.01% fee on successful purchases, order finality, refunds and disputes.">
+<style>
+  :root{--bg:#0d1117;--panel:#161b22;--line:#2a3138;--text:#e8edf2;--muted:#9aa7b1;--accent:#2ec4b6}
+  *{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  .wrap{max-width:1060px;margin:0 auto;padding:0 20px}
+  a{color:var(--accent);text-decoration:none} a:hover{text-decoration:underline}
+  .nav{position:sticky;top:0;background:rgba(13,17,23,.92);backdrop-filter:blur(8px);border-bottom:1px solid var(--line);z-index:10}
+  .nav-in{display:flex;justify-content:space-between;align-items:center;padding:14px 0}
+  .nav nav a{margin-left:22px;font-size:15px}
+  .nav .cta{border:1px solid var(--accent);border-radius:8px;padding:6px 14px;margin-left:22px}
+  @media(max-width:640px){
+    .logo{font-size:17px;white-space:nowrap}
+    .nav nav a{margin-left:13px;font-size:14px}
+    .nav .cta{display:none}
+  }
+  header{padding:28px 0 4px;display:flex;justify-content:space-between;align-items:center}
+  .logo{font-weight:800;font-size:20px} .logo span{color:var(--accent)}
+  nav a{color:var(--muted);text-decoration:none;margin-left:18px;font-size:15px}
+  nav a:hover{color:var(--accent)}
+  h1{font-size:32px;margin:26px 0 6px} h2{font-size:23px;margin:38px 0 10px;padding-top:26px;border-top:1px solid var(--line)}
+  h3{margin:22px 0 6px;font-size:17px}
+  p,li{color:var(--muted)} b,strong{color:var(--text)}
+  code,pre{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+  code{color:var(--accent);font-size:.92em}
+  pre{background:#0a0e13;border:1px solid var(--line);border-radius:10px;padding:16px;overflow:auto;font-size:13.5px;color:#c9e7e2;max-width:100%}
+  table{display:block;overflow-x:auto;max-width:100%}
+  table{width:100%;border-collapse:collapse;font-size:14.5px;margin:10px 0}
+  th,td{border-bottom:1px solid var(--line);padding:9px 8px;text-align:left;vertical-align:top}
+  th{color:var(--text)} td{color:var(--muted)} td code{white-space:nowrap}
+  .method{display:inline-block;min-width:52px;font-weight:700;color:var(--accent)}
+  footer{padding:36px 0 48px;color:var(--muted);font-size:14px;border-top:1px solid var(--line);margin-top:40px}
+  a{color:var(--accent)}
+  /* mobile fixes (2026-11-29): nav scrolls sideways instead of overflowing the page */
+  body{overflow-x:clip}
+  .nav nav{display:flex;align-items:center;min-width:0}
+  .nav nav a{flex-shrink:0}
+  @media(max-width:640px){
+    .wrap{padding:0 16px}
+    .nav-in{flex-wrap:wrap;gap:4px 12px;padding:10px 0}
+    .nav nav{width:100%;overflow-x:auto;white-space:nowrap;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+    .nav nav::-webkit-scrollbar{display:none}
+    .nav nav a{margin-left:0;margin-right:16px}
+    pre{white-space:pre;overflow-wrap:normal;overflow:auto;font-size:12.5px}
+    h1{font-size:28px}
+  }
+  /* mobile compact pass (2026-11-29): denser layout, closer to the desktop proportions */
+  @media(max-width:640px){
+    body{font-size:15px}
+    h1{font-size:26px}
+    h2{font-size:20px;margin:28px 0 8px;padding-top:20px}
+    h3{font-size:16px}
+  }
+  .pkgs{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:36px 0 0}
+  .pkg{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px 12px;text-align:center;display:block}
+  .pkg:hover{border-color:var(--accent);text-decoration:none}
+  .pkg svg{width:30px;height:30px}
+  .pkg .n{font-weight:700;font-size:14.5px;margin-top:8px;color:var(--text)}
+  .pkg .c{font-size:12px;color:var(--muted);margin-top:2px}
+</style>
+</head>
+<body>
+<div class="nav"><div class="wrap nav-in">
+  <div class="logo">Fragment <span>API</span></div>
+  <nav><a href="/">Home</a><a href="/docs">Docs</a><a href="/sdk">SDK</a><a href="https://t.me/PICKEY0">Support</a></nav>
+</div></div>
+<div class="wrap">
+
+  <h1>Terms of Service</h1>
+  <p>Effective date: 30 November 2026 · Last updated: 30 November 2026</p>
+
+  <h2>1. Introduction and acceptance</h2>
+  <p>Fragment API is operated by <b>MBOX Community</b> ("we", "us", or the "Service"). These Terms of Service govern your access to and use of Fragment API. By accessing or using the Service, you agree to these Terms. If you do not agree, you must not use the Service.</p>
+  <p>Fragment API is an independent third-party service. It is not affiliated with, endorsed by, or operated by Telegram, Fragment, or TON.</p>
+
+  <h2>2. Description of the service</h2>
+  <p>Fragment API provides programmatic access to supported purchase operations through your own Fragment account, including: Telegram Stars purchases; Telegram Premium purchases; Fragment collectible username operations; Fragment collectible +888 number operations; Fragment Gifts; and Telegram Ads credit recharges through Fragment.</p>
+  <p>All purchases are processed under <b>your own Fragment account</b> (KYC mode). The Service does not fulfil orders through its own Fragment account or another customer's account. The availability of individual products and operations depends on Fragment and other relevant third-party services.</p>
+
+  <h2>3. Non-custodial wallet architecture</h2>
+  <p>Fragment API uses a local transaction-signing model. The Service prepares payment transactions. Your SDK verifies and signs the transactions locally on your own device. We never request or receive your wallet seed phrase or mnemonic phrase; we never request or receive your wallet private keys; we do not hold your wallet funds; and we do not have direct authority to sign transactions using your private keys.</p>
+  <p>A payment is authorized only when you verify, sign, and submit the transaction using your own wallet. You are responsible for reviewing each transaction before signing. Fragment API is non-custodial with respect to wallet funds and private keys: users retain control of their wallet funds and private keys at all times.</p>
+
+  <h2>4. Fragment session credentials</h2>
+  <p>To use the Service, you must provide valid Fragment session cookies. These cookies grant access to your Fragment session and must be treated as confidential credentials. You are responsible for keeping your Fragment cookies secure, using the Service only with accounts you are authorized to access, avoiding disclosure of your cookies to unauthorized persons, and rotating compromised cookies promptly.</p>
+  <p>Anyone who obtains valid session cookies may be able to access the associated Fragment session until those cookies expire or are rotated. Fragment API sessions have a maximum lifetime of 24 hours.</p>
+
+  <h2>5. Fees and pricing</h2>
+  <p>Fragment API charges a flat service fee of <b>0.01%</b> of the purchase amount. The fee applies only to successful purchases. No service fee is charged for failed orders or NFT transfers.</p>
+  <h3>5.1 TON payments</h3>
+  <p>For TON-denominated purchases, the service fee is included as a separate payment leg within the same transaction. You should verify the purchase amount and service fee before signing.</p>
+  <h3>5.2 USDT payments</h3>
+  <p>For USDT-denominated purchases, the service fee is recorded and accrued in the order ledger and settled periodically. The accrued fee and its settlement are visible on your order records; no USDT fee is collected in any other way.</p>
+  <h3>5.3 Pricing transparency</h3>
+  <p>The Service follows a simple flat-fee model: <b>Simple Pricing. One Rate. All Services.</b> The applicable fee is presented clearly before transaction authorization. Network fees and third-party charges, where applicable, are separate from the Fragment API service fee.</p>
+
+  <h2>6. Orders and transaction processing</h2>
+  <p>An order that has been prepared by the Service is not a completed purchase. A purchase becomes authorized for submission only after you have verified and signed the transaction using your own wallet. You are responsible for verifying the recipient username, product or service, purchase amount, payment currency, destination wallet address, service fee, and transaction details, and for configuring reasonable spending limits in your SDK.</p>
+  <h3>6.1 Transaction finality</h3>
+  <p>Once a transaction has been broadcast and confirmed on the TON blockchain, it is irreversible at the blockchain level. We cannot recall or reverse a confirmed blockchain transaction.</p>
+  <h3>6.2 Ambiguous transactions</h3>
+  <p>If the outcome of a transaction becomes uncertain after broadcast, the order may be marked as <b>ambiguous</b>. An ambiguous transaction will not be automatically resubmitted. Before taking further action, the transaction must be reconciled using its order ID, transaction hash, and on-chain status. This procedure is intended to prevent duplicate payments.</p>
+
+  <h2>7. Refunds and order disputes</h2>
+  <p>Blockchain transactions that have achieved finality cannot be reversed by the Service. However, this does not mean that every unsuccessful purchase is automatically non-refundable. If an order fails, remains incomplete, or produces an uncertain outcome, it will be handled under this dispute procedure: contact <a href="https://t.me/PICKEY0">Support on Telegram</a> with your order id, and we will investigate the order and determine the appropriate remedy on a case-by-case basis. Where a payment has been received but the requested service has not been delivered, we will investigate and determine the appropriate remedy. No refund or compensation is guaranteed for a successfully completed and irreversible purchase merely because of a change of mind. Nothing in this section removes any consumer rights that cannot lawfully be excluded.</p>
+
+  <h2>8. Your responsibilities</h2>
+  <p>You are responsible for: maintaining a valid Fragment account; complying with Fragment and Telegram terms; complying with applicable laws and regulations; protecting your Fragment session cookies; verifying transaction details before signing; configuring appropriate spending limits; providing accurate recipient and order information; and maintaining the security of your own wallet and SDK environment. You must not use the Service to conduct unlawful transactions or activities.</p>
+
+  <h2>9. Acceptable use</h2>
+  <p>You must not: use the Service for unlawful purposes; attempt unauthorized access to systems or accounts; abuse, overload, or interfere with the Service; bypass rate limits or protective controls; exploit vulnerabilities; submit malicious or unauthorized requests; or use the Service to violate third-party rights or applicable laws. We may restrict or suspend access where reasonably necessary to protect the Service, its infrastructure, or other users.</p>
+
+  <h2>10. Suspension and termination</h2>
+  <p>We may temporarily suspend or terminate access where: we detect suspected abuse or unauthorized activity; security risks require immediate intervention; you materially violate these Terms; a third-party service prevents continued operation; or we are required to do so by applicable law. Where reasonably possible, we will communicate relevant suspension information. Suspension does not automatically cancel an already broadcast transaction or eliminate existing order obligations.</p>
+
+  <h2>11. Third-party services</h2>
+  <p>Fragment API relies on third-party infrastructure, including Fragment, Telegram, the TON blockchain, and tonapi. These services operate independently and remain outside our direct control. We do not guarantee their continuous availability, uninterrupted operation, or unchanged functionality. You remain responsible for complying with their applicable terms and requirements.</p>
+
+  <h2>12. Availability and service changes</h2>
+  <p>We aim to maintain reliable service availability but do not guarantee uninterrupted access. The Service may experience maintenance, outages, network delays, upstream restrictions, or other technical limitations. We may modify, suspend, or discontinue features when reasonably necessary for operational, technical, or legal reasons.</p>
+
+  <h2>13. Disclaimer of warranties</h2>
+  <p>To the maximum extent permitted by applicable law, the Service is provided on an "as is" and "as available" basis. We do not guarantee: continuous or uninterrupted availability; that third-party systems will remain operational; that third-party services will not change their requirements; that every submitted order will be fulfilled successfully; or that blockchain transactions can be reversed. Nothing in these Terms excludes warranties or obligations that cannot lawfully be excluded.</p>
+
+  <h2>14. Limitation of liability</h2>
+  <p>To the maximum extent permitted by applicable law, our liability for claims arising from affected orders is limited to the service fees paid for those orders. This limitation does not apply where liability cannot legally be limited or excluded. Nothing in these Terms limits rights or remedies available to consumers under mandatory applicable law.</p>
+  <p>We are not responsible for losses arising solely from: incorrect recipient details provided by you; unauthorized disclosure of your Fragment cookies; compromised wallet credentials on your device; incorrect transactions approved and signed by you; or third-party network failures beyond our reasonable control. This section does not exclude liability for our own legally actionable misconduct.</p>
+
+  <h2>15. Privacy</h2>
+  <p>Your use of Fragment API is also governed by our <a href="/privacy">Privacy Policy</a>. The Privacy Policy explains how session credentials, wallet information, order records, and operational information are handled. By using the Service, you acknowledge that you have had the opportunity to review the Privacy Policy.</p>
+
+  <h2>16. Changes to these terms</h2>
+  <p>We may update these Terms to reflect changes to the Service, technology, business operations, or applicable legal requirements. Updated Terms will be published with a revised effective date. Where required by applicable law, we will provide notice or obtain renewed consent.</p>
+
+  <h2>17. Dispute resolution</h2>
+  <p>Disputes arising from the use of the Service should first be submitted through the official support channel (<a href="https://t.me/PICKEY0">Support on Telegram</a>) for review and resolution, and both sides will try in good faith to resolve them there. Nothing in this section prevents either party from exercising rights or remedies available under mandatory applicable law.</p>
+
+  <h2>18. Operator and contact information</h2>
+  <p>Service: Fragment API<br>
+  Operator: MBOX Community<br>
+  Official support: <a href="https://t.me/PICKEY0">Support on Telegram</a></p>
+  <p>By continuing to use Fragment API, you acknowledge these Terms of Service.</p>
+
+<footer>© 2026 MBOX Community. All rights reserved. Fragment API by MBOX Community. Independent service — not affiliated with Telegram or Fragment. · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></footer>
+</div>
+</body>
+</html>

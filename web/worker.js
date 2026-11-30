@@ -3,6 +3,8 @@
 const INDEX_B64 = "__INDEX_B64__";
 const DOCS_B64 = "__DOCS_B64__";
 const SDK_B64 = "__SDK_B64__";
+const PRIVACY_B64 = "__PRIVACY_B64__";
+const TERMS_B64 = "__TERMS_B64__";
 
 function page(b64) {
   const bin = atob(b64);
@@ -19,14 +21,36 @@ function page(b64) {
 export default {
   async fetch(request) {
     const url = new URL(request.url);
-    if (url.pathname === "/" || url.pathname === "/index.html") {
+    // Clean URLs are canonical — .html addresses redirect to them.
+    if (url.pathname === "/index.html") {
+      return Response.redirect(url.origin + "/", 301);
+    }
+    if (url.pathname === "/docs.html") {
+      return Response.redirect(url.origin + "/docs", 301);
+    }
+    if (url.pathname === "/sdk.html") {
+      return Response.redirect(url.origin + "/sdk", 301);
+    }
+    if (url.pathname === "/privacy.html") {
+      return Response.redirect(url.origin + "/privacy", 301);
+    }
+    if (url.pathname === "/terms.html") {
+      return Response.redirect(url.origin + "/terms", 301);
+    }
+    if (url.pathname === "/") {
       return page(INDEX_B64);
     }
-    if (url.pathname === "/docs" || url.pathname === "/docs.html") {
+    if (url.pathname === "/docs") {
       return page(DOCS_B64);
     }
-    if (url.pathname === "/sdk" || url.pathname === "/sdk.html") {
+    if (url.pathname === "/sdk") {
       return page(SDK_B64);
+    }
+    if (url.pathname === "/privacy") {
+      return page(PRIVACY_B64);
+    }
+    if (url.pathname === "/terms") {
+      return page(TERMS_B64);
     }
     return new Response("Not found", { status: 404 });
   },

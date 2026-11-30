@@ -108,6 +108,9 @@ interface WalletCtx {
 async function deriveWallet(seed: string, walletType: string): Promise<WalletCtx> {
   const words = seed.trim().split(/\s+/);
   const keyPair = await mnemonicToPrivateKey(words);
+  if (walletType !== "w5" && walletType !== "v4r2") {
+    throw new Error(`unsupported wallet_type "${walletType}" (expected "v4r2" or "w5")`);
+  }
   const wallet = walletType === "w5"
     ? WalletContractV5R1.create({ workchain: 0, publicKey: keyPair.publicKey })
     : WalletContractV4.create({ workchain: 0, publicKey: keyPair.publicKey });
