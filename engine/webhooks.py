@@ -2,18 +2,23 @@
 
 When an order (or queue job) with a callback_url reaches a terminal
 status, we POST a JSON payload {order_id, status, kind, detail} to it.
+Every delivery also carries a unique `event_id` and a unix `ts` inside
+the signed body, so receivers can dedupe retries and reject replayed
+deliveries whose ts is stale.
 Delivery runs on a background thread with 3 retries and exponential
 backoff; failures are logged and NEVER block or fail the order flow.
 
-Signing (Phase 4): when the order belongs to an API key, the delivery
-carries `X-Fragment-Signature: sha256=<hex>` — HMAC-SHA256 of the raw
-request body keyed with that key's webhook_secret. Keyless orders
-have no secret and are delivered unsigned. Receivers verify with the
-SDKs' verify_webhook_signature() helper.
+Signing (Phase 4): when the order snapshotted a webhook secret (the
+normal case — sessions return a `whsec_…` secret at creation), the
+delivery carries `X-Fragment-Signature: sha256=<hex>` — HMAC-SHA256 of
+the raw request body keyed with that secret. Orders created before
+session secrets existed have none and are delivered unsigned.
+Receivers verify with the SDKs' verify_webhook_signature() helper.
 """
 
 import hashlib
 import hmac
+import secrets as _secrets
 import ipaddress
 import json
 import socket
@@ -103,9 +108,15 @@ def _deliver(url, payload, secret=None):
 
 def fire(url, payload, secret=None):
     """Queue an asynchronous webhook delivery. Returns immediately.
-    Pass the order's API-key webhook secret to sign the delivery."""
+    Pass the order's webhook secret to sign the delivery. The payload
+    gains a unique event_id and a unix ts here (inside the signed
+    body) so every call site is replay-protected the same way; the
+    delivery retries inside _deliver reuse the same event_id."""
     if not url:
         return
+    payload = dict(payload)
+    payload.setdefault("event_id", "evt_" + _secrets.token_hex(8))
+    payload.setdefault("ts", int(time.time()))
     t = threading.Thread(target=_deliver, args=(url, payload, secret),
                          daemon=True)
     t.start()

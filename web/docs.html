@@ -243,9 +243,11 @@ GET /api/v1/queue/que_…
   <h3>Webhooks</h3>
   <p>Pass <code>callback_url</code> on a buy call (or per queue item, or once for a whole queue job) and the service POSTs a JSON payload when the order reaches a terminal status (<code>success</code>, <code>failed</code>, <code>ambiguous</code>):</p>
   <pre>{"order_id": "ord_…", "status": "success", "kind": "stars",
+ "event_id": "evt_…", "ts": 1796500000,
  "detail": {"username": "@durov", "amount": 100, "months": null,
             "currency": "TON", "fee_amount": 100000,
             "cost_amount": 1000000000, "error": null}}</pre>
+  <p>Every delivery carries a unique <code>event_id</code> and a unix <code>ts</code>, both inside the signed body. Dedupe on <code>event_id</code> (retries of one delivery reuse it) and reject a delivery whose <code>ts</code> is more than a few minutes old — together these defeat replay of a captured delivery.</p>
   <p>For a queue job the payload has <code>"kind": "queue"</code> and a per-item <code>results</code> summary in <code>detail</code>. Delivery is retried 3 times with backoff; a failing webhook never blocks or fails the order itself.</p>
 
   <h3>Webhook signatures</h3>
