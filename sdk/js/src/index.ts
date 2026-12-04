@@ -61,6 +61,97 @@ export function verifyWebhookSignature(
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+/**
+ * Verify webhook deliveries AND reject replays.
+ *
+ * verifyWebhookSignature() alone proves a delivery is genuine — but
+ * a captured genuine delivery could be re-POSTed later and would
+ * verify again. This guard adds the two checks that stop that:
+ *
+ * - freshness: the payload's signed `ts` must be within maxAgeS of
+ *   now (default 300s — the service's delivery retries finish within
+ *   ~30 seconds, so 5 minutes covers every retry while keeping the
+ *   replay window small);
+ * - dedupe: the payload's signed `event_id` must not have been
+ *   accepted before. Ids are kept for retentionS (default 24h).
+ *
+ * Usage:
+ *   const guard = new WebhookReplayGuard();
+ *   const event = guard.verify(rawBody,
+ *     req.headers["x-fragment-signature"], WEBHOOK_SECRET);
+ *   if (!event) reject(guard.lastReject);   // e.g. "DUPLICATE"
+ *
+ * `store` is any Map of event_id -> expiry (unix s). The default is
+ * an in-memory Map — fine for a single process. In production pass
+ * a persistent Map-like backed by a database or Redis so dedupe
+ * survives restarts, and keep entries for at least 24 hours.
+ *
+ * Deliveries from before event ids existed (no event_id/ts in the
+ * payload) are accepted once their signature verifies — dedupe is
+ * impossible for them; confirm important ones with
+ * GET /api/v1/orders/{id} instead.
+ */
+export class WebhookReplayGuard {
+  maxAgeS: number;
+  retentionS: number;
+  lastReject: string | null = null;
+  private seen: Map<string, number>;
+
+  constructor(opts: {
+    maxAgeS?: number;
+    retentionS?: number;
+    store?: Map<string, number>;
+  } = {}) {
+    this.maxAgeS = opts.maxAgeS ?? 300;
+    this.retentionS = opts.retentionS ?? 24 * 3600;
+    this.seen = opts.store ?? new Map();
+  }
+
+  verify(
+    body: string | Buffer,
+    signature: string | null | undefined,
+    secret: string,
+  ): any | null {
+    this.lastReject = null;
+    if (!verifyWebhookSignature(body, signature, secret)) {
+      this.lastReject = "BAD_SIGNATURE";
+      return null;
+    }
+    let event: any;
+    try {
+      event = JSON.parse(
+        typeof body === "string" ? body : body.toString("utf8"),
+      );
+    } catch {
+      this.lastReject = "MALFORMED";
+      return null;
+    }
+    if (!event || typeof event !== "object") {
+      this.lastReject = "MALFORMED";
+      return null;
+    }
+    const eventId = event.event_id;
+    const ts = event.ts;
+    if (!eventId || typeof ts !== "number") {
+      return event; // legacy delivery: signature-verified only
+    }
+    const now = Math.floor(Date.now() / 1000);
+    if (ts > now + this.maxAgeS || now - ts > this.maxAgeS) {
+      this.lastReject = "STALE";
+      return null;
+    }
+    for (const [k, exp] of this.seen) {
+      if (exp <= now) this.seen.delete(k);
+    }
+    if (this.seen.has(eventId)) {
+      this.lastReject = "DUPLICATE";
+      return null;
+    }
+    this.seen.set(eventId, now + this.retentionS);
+    return event;
+  }
+}
+
 // Explicit browser-like User-Agent: Cloudflare at our zone edge
 // returns 1010/403 to default HTTP-client UAs.
 export const SDK_UA =

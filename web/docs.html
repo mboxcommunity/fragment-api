@@ -247,7 +247,7 @@ GET /api/v1/queue/que_…
  "detail": {"username": "@durov", "amount": 100, "months": null,
             "currency": "TON", "fee_amount": 100000,
             "cost_amount": 1000000000, "error": null}}</pre>
-  <p>Every delivery carries a unique <code>event_id</code> and a unix <code>ts</code>, both inside the signed body. Dedupe on <code>event_id</code> (retries of one delivery reuse it) and reject a delivery whose <code>ts</code> is more than a few minutes old — together these defeat replay of a captured delivery.</p>
+  <p>Every delivery carries a unique <code>event_id</code> and a unix <code>ts</code>, both inside the signed body. Dedupe on <code>event_id</code> (retries of one delivery reuse it) and reject a delivery whose <code>ts</code> is stale — together these defeat replay of a captured delivery. Concretely: store seen <code>event_id</code>s in a <b>persistent</b> store (a database table, Redis, ...) and keep them for <b>at least 24 hours</b>; use a freshness window of <b>5 minutes</b> — deliveries retry 3 times over ~30 seconds, so 5 minutes covers every retry while keeping the replay window small. Both SDKs (0.1.3+) ship a ready-made <code>WebhookReplayGuard</code> that performs exactly these checks — prefer it over hand-rolling them.</p>
   <p>For a queue job the payload has <code>"kind": "queue"</code> and a per-item <code>results</code> summary in <code>detail</code>. Delivery is retried 3 times with backoff; a failing webhook never blocks or fails the order itself.</p>
 
   <h3>Webhook signatures</h3>

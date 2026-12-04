@@ -80,6 +80,80 @@ def verify_webhook_signature(body, signature, secret):
     return hmac.compare_digest(expected, str(signature).strip())
 
 
+class WebhookReplayGuard:
+    """Verify webhook deliveries AND reject replays.
+
+    verify_webhook_signature() alone proves a delivery is genuine —
+    but a captured genuine delivery could be re-POSTed later and
+    would verify again. This guard adds the two checks that stop
+    that:
+
+    - freshness: the payload's signed `ts` must be within max_age_s
+      of now (default 300s — the service's delivery retries finish
+      within ~30 seconds, so 5 minutes covers every retry while
+      keeping the replay window small);
+    - dedupe: the payload's signed `event_id` must not have been
+      accepted before. Ids are kept for retention_s (default 24h).
+
+    Usage:
+        guard = WebhookReplayGuard()
+        event = guard.verify(raw_body, request.headers[
+            "X-Fragment-Signature"], WEBHOOK_SECRET)
+        if event is None:
+            reject(guard.last_reject)   # e.g. "DUPLICATE"
+        # ... act on event["order_id"] / event["status"]
+
+    `store` is any mutable mapping of event_id -> expiry (unix s).
+    The default is an in-memory dict — fine for a single process.
+    In production pass a persistent mapping (a database table, a
+    Redis-backed dict, ...) so dedupe survives restarts, and keep
+    entries for at least 24 hours.
+
+    Deliveries from before event ids existed (no event_id/ts in the
+    payload) are accepted once their signature verifies — dedupe is
+    impossible for them; confirm important ones with
+    GET /api/v1/orders/{id} instead.
+    """
+
+    def __init__(self, max_age_s=300, retention_s=24 * 3600,
+                 store=None):
+        self.max_age_s = max_age_s
+        self.retention_s = retention_s
+        self._seen = store if store is not None else {}
+        self.last_reject = None
+
+    def _reject(self, code):
+        self.last_reject = code
+        return None
+
+    def verify(self, body, signature, secret):
+        """Return the parsed event dict for a genuine, fresh,
+        not-yet-seen delivery; otherwise None (see last_reject)."""
+        self.last_reject = None
+        if not verify_webhook_signature(body, signature, secret):
+            return self._reject("BAD_SIGNATURE")
+        try:
+            event = json.loads(body)
+        except Exception:
+            return self._reject("MALFORMED")
+        if not isinstance(event, dict):
+            return self._reject("MALFORMED")
+        event_id = event.get("event_id")
+        ts = event.get("ts")
+        if not event_id or not isinstance(ts, (int, float)):
+            return event  # legacy delivery: signature-verified only
+        now = time.time()
+        if ts > now + self.max_age_s or now - ts > self.max_age_s:
+            return self._reject("STALE")
+        for k in [k for k, exp in list(self._seen.items())
+                  if exp <= now]:
+            del self._seen[k]
+        if event_id in self._seen:
+            return self._reject("DUPLICATE")
+        self._seen[event_id] = now + self.retention_s
+        return event
+
+
 def _helper(cmd, payload):
     out = subprocess.run(["node", HELPER, cmd, json.dumps(payload)],
                          capture_output=True, text=True, timeout=60)
