@@ -369,8 +369,7 @@ class FragmentService:
             own_usdt_wallet=None if currency == "TON" else "__skip__",
             pinned_service_wallets={self.fee_wallet},
             max_fee_percent=verify_mod.HARD_MAX_FEE_PERCENT,
-            max_ton_per_order=10**15, max_usdt_per_order=10**12) \
-            if currency == "TON" else None
+            max_ton_per_order=10**15, max_usdt_per_order=10**12)
 
         order = self.store.set_prepared(
             order["id"], req_id, payment,
@@ -462,7 +461,8 @@ class FragmentService:
             raise ServiceError("VALIDATION_ERROR", f"unknown kind {kind}")
         client = FragmentClient(cookies)
         if buy:
-            info = self.marketplace_info(cookies, kind, slug)
+            info = self.marketplace_info(customer_id, cookies,
+                                         kind, slug)
             price = info.get("sell_price_ton")
             if not price:
                 raise ServiceError(

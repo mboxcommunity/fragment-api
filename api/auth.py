@@ -23,6 +23,14 @@ Trust model (current):
 """
 
 import hashlib
+
+try:
+    import secrets_crypto
+except ImportError:  # standalone use outside the API server
+    import os as _os
+    import sys as _sys
+    _sys.path.insert(0, _os.path.join(_os.path.dirname(__file__), "..", "engine"))
+    import secrets_crypto
 import secrets
 import sqlite3
 import threading
@@ -79,10 +87,20 @@ class KeyStore:
                     "UPDATE api_keys SET key_id=COALESCE(key_id,?),"
                     " webhook_secret=COALESCE(webhook_secret,?)"
                     " WHERE key_hash=?",
-                    ("key_" + uuid.uuid4().hex[:16], _new_secret(), kh))
+                    ("key_" + uuid.uuid4().hex[:16], secrets_crypto.encrypt(_new_secret()), kh))
+            # Audit #7: encrypt legacy plaintext webhook secrets.
+            if secrets_crypto.enabled():
+                for _kh, _sec in self.db.execute(
+                        "SELECT key_hash, webhook_secret FROM api_keys"
+                        " WHERE webhook_secret IS NOT NULL").fetchall():
+                    _enc = secrets_crypto.encrypt(_sec)
+                    if _enc != _sec:
+                        self.db.execute(
+                            "UPDATE api_keys SET webhook_secret" "=" "?" " WHERE key_hash=?",
+                            (_enc, _kh))
             self.db.commit()
 
-    def issue(self, customer_id, label=""):
+    def issue(self, customer_id, label=""):  # noqa: C901
         """Issue a key. Returns (raw_key, key_id, webhook_secret);
         the raw key and secret are shown to the caller ONCE."""
         key = "mfrag_" + secrets.token_hex(20)
@@ -94,7 +112,7 @@ class KeyStore:
                 " created_at, key_id, prefix, webhook_secret)"
                 " VALUES (?,?,?,?,?,?,?)",
                 (_hash(key), customer_id, label, time.time(), key_id,
-                 key[:14], secret))
+                 key[:14], secrets_crypto.encrypt(secret)))
             self.db.commit()
         return key, key_id, secret
 
@@ -119,7 +137,7 @@ class KeyStore:
         if not row:
             return None
         return {"customer_id": row[0], "key_id": row[1],
-                "webhook_secret": row[2]}
+                "webhook_secret": secrets_crypto.decrypt(row[2])}
 
     def webhook_secret_for(self, key_id):
         """Signing secret for a key id (None for keyless/unknown)."""
@@ -129,7 +147,7 @@ class KeyStore:
             row = self.db.execute(
                 "SELECT webhook_secret FROM api_keys WHERE key_id=?",
                 (key_id,)).fetchone()
-        return row[0] if row else None
+        return secrets_crypto.decrypt(row[0]) if row else None
 
     def rotate_webhook_secret(self, key_id):
         """Replace a key's webhook secret; returns the new secret."""
@@ -137,7 +155,7 @@ class KeyStore:
         with self._lock:
             cur = self.db.execute(
                 "UPDATE api_keys SET webhook_secret=? WHERE key_id=?",
-                (secret, key_id))
+                (secrets_crypto.encrypt(secret), key_id))
             self.db.commit()
         return secret if cur.rowcount else None
 
@@ -161,6 +179,14 @@ class RateLimiter:
     def allow(self, key):
         now = time.time()
         with self._lock:
+            if len(self._hits) > 4096:
+                # Evict keys whose hits all aged out; without this the
+                # dict grows forever (one entry per distinct key ever
+                # seen — a slow memory leak under spoofed IPs).
+                self._hits = {
+                    k: [t for t in v if now - t < self.window]
+                    for k, v in self._hits.items()}
+                self._hits = {k: v for k, v in self._hits.items() if v}
             hits = [t for t in self._hits.get(key, [])
                     if now - t < self.window]
             if len(hits) >= self.limit:

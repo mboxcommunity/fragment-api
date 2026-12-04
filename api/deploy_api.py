@@ -62,6 +62,24 @@ def main():
     print("domain attach:", res.get("success"), res.get("errors") or "",
           (res.get("result") or {}).get("hostname", ""))
 
+    # Audit #10: (re)set the ORIGIN_AUTH Worker secret on every deploy —
+    # an API deploy can wipe script secrets. The value lives in a local
+    # 600-perm file next to the repo root, never in source.
+    secret_file = os.path.join(HERE, "..", ".origin_auth")
+    if os.path.exists(secret_file):
+        value = open(secret_file).read().strip()
+        out = curl([
+            "-X", "PUT",
+            f"https://api.cloudflare.com/client/v4/accounts/{ACCOUNT}"
+            f"/workers/scripts/{SCRIPT}/secrets",
+            "-H", "Content-Type: application/json",
+            "-d", json.dumps({"name": "ORIGIN_AUTH", "text": value,
+                              "type": "secret_text"}),
+        ])
+        res = json.loads(out)
+        print("origin-auth secret:", res.get("success"),
+              res.get("errors") or "")
+
 
 if __name__ == "__main__":
     main()

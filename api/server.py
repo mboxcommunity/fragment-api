@@ -88,6 +88,13 @@ import webhooks                                         # noqa: E402
 KEYS = KeyStore(os.environ.get("FRAGMENT_API_DB", "api.db"))
 ORDERS = OrderStore(os.environ.get("FRAGMENT_ORDERS_DB", "orders.db"))
 SESSIONS = SessionStore()
+
+# Audit #10: the origin sits behind a Cloudflare quick tunnel whose URL
+# is a bearer locator — anyone holding it could bypass the Cloudflare
+# edge (WAF/rate rules). The proxy Worker therefore attaches a shared
+# secret header (Worker secret binding -> env on this host); requests
+# without it are refused. Unset env = check disabled (local dev).
+ORIGIN_AUTH = os.environ.get("FRAGMENT_ORIGIN_AUTH", "")
 SERVICE = FragmentService(
     ORDERS,
     fee_wallet=os.environ.get("FRAGMENT_FEE_WALLET", ""),
@@ -96,6 +103,13 @@ SERVICE = FragmentService(
 # Flood guards (protection layer): per-IP and per-customer request
 # caps, enforced in _gate() (+ the per-customer check at session
 # creation, once the cookie identity is derived).
+MAX_BODY_BYTES = 1_000_000
+
+
+class BodyTooLarge(Exception):
+    """Raised by _body() when Content-Length exceeds the cap."""
+
+
 FLOOD_BY_IP = RateLimiter(limit=protection.FLOOD_PER_IP_PER_HOUR,
                           window_s=3600)
 FLOOD_BY_CUSTOMER = RateLimiter(
@@ -251,8 +265,10 @@ def _process_job(job):
                    for i, item in enumerate(items)}
         for fut in as_completed(futures):
             results[futures[fut]] = fut.result()
-            ORDERS.update_job(jid, results_json=json.dumps(
-                [r for r in results if r is not None]))
+            # Write the FULL array (nulls included): results[i] must
+            # always describe items[i], even mid-processing. Filtering
+            # out the unfinished entries shifted every later index.
+            ORDERS.update_job(jid, results_json=json.dumps(results))
     done = ORDERS.update_job(jid, status="completed",
                              results_json=json.dumps(results))
     if done and done.get("callback_url"):
@@ -388,6 +404,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
         for k, v in (headers or {}).items():
             self.send_header(k, v)
         self.end_headers()
@@ -395,6 +414,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _body(self):
         n = int(self.headers.get("Content-Length") or 0)
+        if n > MAX_BODY_BYTES:
+            raise BodyTooLarge()
         if n == 0:
             return {}
         try:
@@ -409,9 +430,11 @@ class Handler(BaseHTTPRequestHandler):
         return None
 
     def _client_ip(self):
+        # Trust ONLY CF-Connecting-IP: Cloudflare overwrites it on every
+        # request. X-Forwarded-For's first entry is client-controlled and
+        # must never feed the rate limiter (spoofing = limit bypass +
+        # unbounded limiter keys). Fall back to the direct peer.
         return (self.headers.get("CF-Connecting-IP")
-                or (self.headers.get("X-Forwarded-For") or "")
-                .split(",")[0].strip()
                 or self.client_address[0])
 
     def _gate(self):
@@ -444,9 +467,18 @@ class Handler(BaseHTTPRequestHandler):
             pass  # metering must never break the API
         return True
 
+    def _origin_ok(self):
+        if not ORIGIN_AUTH:
+            return True
+        return hmac.compare_digest(
+            self.headers.get("X-Origin-Auth") or "", ORIGIN_AUTH)
+
     # ---------- routes ----------
     def do_GET(self):
         try:
+            if not self._origin_ok():
+                return self._send(403, err("FORBIDDEN",
+                                           "origin check failed"))
             if not self._gate():
                 return
             if self.path == "/health":
@@ -545,6 +577,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         try:
+            if not self._origin_ok():
+                return self._send(403, err("FORBIDDEN",
+                                           "origin check failed"))
             if not self._gate():
                 return
             if self.path == "/api/v1/session":
@@ -575,6 +610,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._market_action(s, m.group(1)[:-1],
                                            m.group(2), m.group(3))
             return self._send(404, err("NOT_FOUND", self.path))
+        except BodyTooLarge:
+            return self._send(413, err("PAYLOAD_TOO_LARGE",
+                                       "request body exceeds 1 MB"))
         except ServiceError as e:
             return self._send(e.http or 400, err(e.code, e.message))
         except protection.FragmentUnavailable as e:
@@ -805,4 +843,6 @@ if __name__ == "__main__":
     recover_interrupted_jobs()
     recover_inflight_orders()
     threading.Thread(target=queue_worker, daemon=True).start()
+    Handler.timeout = 30  # Slowloris guard: drop stalled connections
+    ThreadingHTTPServer.daemon_threads = True
     ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()

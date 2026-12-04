@@ -88,10 +88,14 @@ def verify_payment(order, payment, *, own_wallet_address,
         if frag.get("address") not in PINNED_FRAGMENT_ADDRESSES:
             raise UntrustedPayment("fragment_address", str(frag.get("address")))
     else:  # USDT: message goes to the client's OWN jetton wallet
-        # (4) own USDT wallet only
+        # (4) own USDT wallet only. The "__skip__" sentinel is used by
+        # the SERVER-side sanity pass, which cannot know the customer's
+        # jetton wallet address; the customer's SDK always passes the
+        # real address and enforces this check before signing.
         if own_usdt_wallet is None:
             raise UntrustedPayment("usdt_wallet", "own USDT wallet unknown")
-        if frag.get("address") != own_usdt_wallet:
+        if own_usdt_wallet != "__skip__" and \
+                frag.get("address") != own_usdt_wallet:
             raise UntrustedPayment("usdt_wallet", str(frag.get("address")))
         # NOTE: the Fragment destination inside the jetton payload is
         # verified by the SDK's payload parser (SDK layer), not here.

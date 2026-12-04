@@ -5,7 +5,7 @@
 const ORIGIN = "__ORIGIN__";
 
 export default {
-  async fetch(request) {
+  async fetch(request, env) {
     if (request.method === "OPTIONS") {
       return new Response(null, {
         status: 204,
@@ -19,9 +19,13 @@ export default {
     }
     const url = new URL(request.url);
     const target = ORIGIN + url.pathname + url.search;
+    const fwd = new Headers(request.headers);
+    if (env && env.ORIGIN_AUTH) {
+      fwd.set("X-Origin-Auth", env.ORIGIN_AUTH);
+    }
     const init = {
       method: request.method,
-      headers: new Headers(request.headers),
+      headers: fwd,
     };
     if (request.method !== "GET" && request.method !== "HEAD") {
       init.body = await request.arrayBuffer();
@@ -33,6 +37,10 @@ export default {
         headers: {
           "Content-Type": resp.headers.get("Content-Type") || "application/json",
           "Access-Control-Allow-Origin": "*",
+          "X-Content-Type-Options": "nosniff",
+          "X-Frame-Options": "DENY",
+          "Referrer-Policy": "no-referrer",
+          "Strict-Transport-Security": "max-age=63072000; includeSubDomains",
         },
       });
     } catch (e) {

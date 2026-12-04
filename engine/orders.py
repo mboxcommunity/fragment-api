@@ -23,6 +23,19 @@ Phase 4 additions:
 
 import json
 import sqlite3
+
+import secrets_crypto
+
+
+def _dec(d):
+    """Decrypt a row dict's webhook_secret in place (no-op when the
+    value is legacy plaintext or no master key is configured)."""
+    if d and d.get("webhook_secret"):
+        try:
+            d["webhook_secret"] = secrets_crypto.decrypt(d["webhook_secret"])
+        except Exception:
+            pass
+    return d
 import threading
 import time
 import uuid
@@ -37,7 +50,7 @@ TERMINAL_STATUSES = ("success", "failed", "ambiguous")
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS orders (
     id            TEXT PRIMARY KEY,
-    idempotency_key TEXT UNIQUE,
+    idempotency_key TEXT,
     customer_id   TEXT NOT NULL,
     product       TEXT NOT NULL,            -- stars | premium
     amount        INTEGER,                  -- stars quantity
@@ -54,7 +67,8 @@ CREATE TABLE IF NOT EXISTS orders (
     callback_url  TEXT,                     -- webhook for terminal status
     error         TEXT,
     created_at    REAL NOT NULL,
-    updated_at    REAL NOT NULL
+    updated_at    REAL NOT NULL,
+    UNIQUE(customer_id, idempotency_key)
 );
 CREATE TABLE IF NOT EXISTS queue_jobs (
     id            TEXT PRIMARY KEY,
@@ -131,6 +145,55 @@ class OrderStore:
             if "webhook_secret" not in cols:
                 self.db.execute(
                     "ALTER TABLE orders ADD COLUMN webhook_secret TEXT")
+            # Security migration (2026-12-04, audit #7): encrypt any
+            # legacy plaintext webhook secrets in place. Runs only
+            # when a master key is configured; values already carrying
+            # the enc:v1: prefix are skipped by encrypt() itself.
+            if secrets_crypto.enabled():
+                for _tbl in ("orders", "queue_jobs"):
+                    _tcols = [r[1] for r in self.db.execute(
+                        "PRAGMA table_info(" + _tbl + ")").fetchall()]
+                    if "webhook_secret" not in _tcols:
+                        continue
+                    for _rid, _sec in self.db.execute(
+                            "SELECT id, webhook_secret FROM " + _tbl +
+                            " WHERE webhook_secret IS NOT NULL").fetchall():
+                        _enc = secrets_crypto.encrypt(_sec)
+                        if _enc != _sec:
+                            self.db.execute(
+                                "UPDATE " + _tbl +
+                                " SET webhook_secret=? WHERE id=?",
+                                (_enc, _rid))
+                self.db.commit()
+            # Security migration (2026-12-04): idempotency keys are
+            # scoped per customer. DBs created earlier carry a GLOBAL
+            # unique constraint on idempotency_key (one customer could
+            # read/block another's order by reusing a key). Rebuild the
+            # table with UNIQUE(customer_id, idempotency_key). Existing
+            # keys are globally unique today, so the copy cannot clash.
+            _osql = self.db.execute(
+                "SELECT sql FROM sqlite_master WHERE type='table'"
+                " AND name='orders'").fetchone()
+            if _osql and "idempotency_key TEXT UNIQUE" in (_osql[0] or ""):
+                _cols = [r[1] for r in self.db.execute(
+                    "PRAGMA table_info(orders)").fetchall()]
+                _defs = ", ".join(
+                    '"' + c + '"' for c in _cols)
+                # Build the new table from the old definition, swapping
+                # only the constraint, then copy rows across.
+                _new_sql = _osql[0].replace(
+                    "CREATE TABLE orders", "CREATE TABLE orders_new", 1)
+                _new_sql = _new_sql.replace(
+                    "idempotency_key TEXT UNIQUE", "idempotency_key TEXT")
+                _new_sql = _new_sql.rstrip().rstrip(");") +                     ", UNIQUE(customer_id, idempotency_key));"
+                self.db.execute(_new_sql)
+                self.db.execute(
+                    "INSERT INTO orders_new (" + _defs + ") SELECT "
+                    + _defs + " FROM orders")
+                self.db.execute("DROP TABLE orders")
+                self.db.execute(
+                    "ALTER TABLE orders_new RENAME TO orders")
+                self.db.commit()
             jcols = [r[1] for r in self.db.execute(
                 "PRAGMA table_info(queue_jobs)").fetchall()]
             if "session_id" not in jcols:
@@ -279,10 +342,11 @@ class OrderStore:
         with self._lock:
             if idempotency_key:
                 row = self.db.execute(
-                    "SELECT * FROM orders WHERE idempotency_key=?",
-                    (idempotency_key,)).fetchone()
+                    "SELECT * FROM orders WHERE idempotency_key=?"
+                    " AND customer_id=?",
+                    (idempotency_key, customer_id)).fetchone()
                 if row:
-                    return dict(row), False
+                    return _dec(dict(row)), False
             oid = "ord_" + uuid.uuid4().hex[:20]
             now = time.time()
             self.db.execute(
@@ -295,7 +359,8 @@ class OrderStore:
                  username, currency, payment_method, "created",
                  callback_url,
                  json.dumps(detail) if detail is not None else None,
-                 session_id, webhook_secret, now, now))
+                 session_id, secrets_crypto.encrypt(webhook_secret),
+                 now, now))
             self._audit_locked(customer_id, "order.created", order_id=oid,
                                session_id=session_id, currency=currency,
                                detail=product)
@@ -313,7 +378,8 @@ class OrderStore:
                 " items_json, callback_url, session_id, webhook_secret,"
                 " created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
                 (jid, customer_id, "queued", json.dumps(items),
-                 callback_url, session_id, webhook_secret, now, now))
+                 callback_url, session_id,
+                 secrets_crypto.encrypt(webhook_secret), now, now))
             self._audit_locked(customer_id, "queue.created", order_id=jid,
                                session_id=session_id,
                                detail=f"{len(items)} items")
@@ -323,7 +389,7 @@ class OrderStore:
     def _get_job_locked(self, jid):
         row = self.db.execute("SELECT * FROM queue_jobs WHERE id=?",
                               (jid,)).fetchone()
-        return dict(row) if row else None
+        return _dec(dict(row)) if row else None
 
     def get_job(self, jid):
         with self._lock:
@@ -353,7 +419,7 @@ class OrderStore:
             row = self.db.execute(
                 "SELECT * FROM queue_jobs WHERE status='queued'"
                 " ORDER BY created_at ASC LIMIT 1").fetchone()
-            return dict(row) if row else None
+            return _dec(dict(row)) if row else None
 
     def count_active_jobs(self, customer_id):
         """Non-terminal queue jobs for a customer (queue-overload
@@ -373,7 +439,7 @@ class OrderStore:
                 "SELECT * FROM queue_jobs WHERE status IN"
                 " ('queued','processing') ORDER BY created_at ASC"
             ).fetchall()
-            return [dict(r) for r in rows]
+            return [_dec(dict(r)) for r in rows]
 
     def inflight_orders(self):
         """Orders in a post-broadcast in-flight state ('submitted' /
@@ -394,12 +460,12 @@ class OrderStore:
                 "SELECT * FROM orders WHERE status IN"
                 " ('submitted','processing') ORDER BY created_at ASC"
             ).fetchall()
-            return [dict(r) for r in rows]
+            return [_dec(dict(r)) for r in rows]
 
     def _get_locked(self, oid):
         row = self.db.execute("SELECT * FROM orders WHERE id=?",
                               (oid,)).fetchone()
-        return dict(row) if row else None
+        return _dec(dict(row)) if row else None
 
     def get(self, oid):
         with self._lock:
@@ -481,4 +547,4 @@ class OrderStore:
                 "SELECT * FROM orders WHERE customer_id=? ORDER BY"
                 " created_at DESC LIMIT ? OFFSET ?",
                 (customer_id, limit, offset)).fetchall()
-            return [dict(r) for r in rows]
+            return [_dec(dict(r)) for r in rows]

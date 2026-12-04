@@ -14,12 +14,54 @@ SDKs' verify_webhook_signature() helper.
 
 import hashlib
 import hmac
+import ipaddress
 import json
+import socket
 import threading
 import time
 import urllib.request
+from urllib.parse import urlparse
 
 RETRY_DELAYS_S = (1.0, 4.0, 16.0)  # wait before attempts 2 and 3 (+ jitter-free)
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuse redirects: a callback must answer at the exact URL given,
+    never bounce the delivery to another (possibly internal) host."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
+def validate_callback_url(url):
+    """SSRF guard for user-supplied webhook URLs. https only, and the
+    host must resolve exclusively to public IPs (no loopback, RFC1918,
+    link-local / cloud-metadata, reserved or multicast addresses)."""
+    try:
+        u = urlparse(url or "")
+    except Exception:
+        return False
+    if u.scheme != "https" or not u.hostname:
+        return False
+    try:
+        infos = socket.getaddrinfo(u.hostname, 443,
+                                   proto=socket.IPPROTO_TCP)
+    except Exception:
+        return False
+    if not infos:
+        return False
+    for info in infos:
+        try:
+            ip = ipaddress.ip_address(info[4][0])
+        except ValueError:
+            return False
+        if (ip.is_private or ip.is_loopback or ip.is_link_local
+                or ip.is_reserved or ip.is_multicast or ip.is_unspecified):
+            return False
+    return True
 
 
 def sign(body_bytes, secret):
@@ -29,6 +71,10 @@ def sign(body_bytes, secret):
 
 
 def _deliver(url, payload, secret=None):
+    if not validate_callback_url(url):
+        print(f"[webhook] refused unsafe callback_url {url!r} for "
+              f"{payload.get('order_id')}", flush=True)
+        return False
     body = json.dumps(payload).encode()
     signature = sign(body, secret) if secret else None
     for attempt in range(3):
@@ -40,7 +86,7 @@ def _deliver(url, payload, secret=None):
             req.add_header("User-Agent", "FragmentAPI-Webhook/1.0")
             if signature:
                 req.add_header("X-Fragment-Signature", signature)
-            with urllib.request.urlopen(req, timeout=10) as resp:
+            with _OPENER.open(req, timeout=10) as resp:
                 resp.read()
             print(f"[webhook] delivered {payload.get('order_id')} "
                   f"status={payload.get('status')} -> {url} "

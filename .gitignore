@@ -15,3 +15,5 @@ node_modules/
 .npm_token
 .npm-cli/
 .venv-twine/
+.origin_auth
+secret.env
